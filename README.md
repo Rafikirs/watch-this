@@ -14,7 +14,7 @@ python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 
 # Facultatif mais fortement conseillé : clé gratuite sur https://www.themoviedb.org/settings/api
-export TMDB_API_KEY=83230e84b5636b8882537a5c684a373b        # clé v3 ou jeton « API Read Access Token »
+cp .env.example .env           # puis colle ta clé dans .env (ce fichier n'est jamais versionné)
 
 python -m watchthis.build all  # télécharge MovieLens, enrichit, entraîne tout
 python -m watchthis.app        # → http://127.0.0.1:8000
@@ -29,6 +29,10 @@ Options utiles :
 | `build all --min-ratings 20` | catalogue plus large |
 | `build all --synthetic` | données inventées, pour essayer le site sans réseau |
 | `build ranker` | ne refaire qu'une étape (`catalog`, `embed`, `als`, `graph`, `ranker`) |
+
+La clé TMDB est lue dans le fichier `.env` à la racine du projet (ou dans la
+variable d'environnement `TMDB_API_KEY`, qui est prioritaire). Ne la mets jamais
+dans un fichier suivi par git.
 
 Tout est écrit dans `data/` (ignoré par git). Les réponses TMDB sont mises en cache :
 relancer ne retélécharge que ce qui manque.

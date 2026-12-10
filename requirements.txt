@@ -6,6 +6,7 @@ lightgbm>=4.3
 implicit>=0.7
 fastembed>=0.4
 httpx>=0.27
+python-dotenv>=1.0
 fastapi>=0.110
 uvicorn>=0.29
 pytest>=8

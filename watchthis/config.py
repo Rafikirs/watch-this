@@ -5,6 +5,14 @@ import os
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+
+# Secrets locaux (TMDB_API_KEY…) : fichier .env non versionné à la racine du projet.
+try:
+    from dotenv import load_dotenv
+
+    load_dotenv(ROOT / ".env", override=False)
+except ImportError:  # python-dotenv absent : on se contente des variables d'environnement
+    pass
 DATA_DIR = Path(os.environ.get("WATCHTHIS_DATA", ROOT / "data"))
 
 RAW_DIR = DATA_DIR / "raw"          # archives MovieLens extraites
