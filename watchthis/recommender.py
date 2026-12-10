@@ -56,7 +56,8 @@ class Recommender:
         self.collab = collab
         self.graph = graph
         self.ranker = ranker
-        self.ranker_name = "rrf" if ranker is None else ("lightgbm" if hasattr(ranker, "feature_importance") else "sklearn")
+        self.ranker_name = ("rrf" if ranker is None else "lightgbm" if hasattr(ranker, "feature_importance")
+                            else "numpy" if type(ranker).__name__ == "LinearRanker" else "sklearn")
         self.id_to_idx = {int(m): i for i, m in enumerate(self.cat.movie_id)}
         self._genres = [set(g) for g in self.cat.genres]
         self._directors = [set(d) for d in self.cat.directors]

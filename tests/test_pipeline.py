@@ -68,31 +68,42 @@ def test_api(built):
     assert client.post("/api/recommend", json={"description": "", "movie_ids": []}).status_code == 400
 
 
-def test_replis_sans_implicit_ni_lightgbm(built, monkeypatch):
-    """Simule Windows Smart App Control qui bloque les DLL d'implicit et de LightGBM."""
+def _block(monkeypatch, *mods):
+    """Simule Windows Smart App Control qui bloque des DLL."""
     import builtins
-    import json
-
-    import numpy as np
 
     real_import = builtins.__import__
 
     def blocked(name, *a, **k):
-        if name.split(".")[0] in ("implicit", "lightgbm"):
+        if name.split(".")[0] in mods:
             raise ImportError("DLL load failed: bloqué")
         return real_import(name, *a, **k)
 
     monkeypatch.setattr(builtins, "__import__", blocked)
+
+
+@pytest.mark.parametrize("blocked,model,ranker", [
+    (("implicit", "sklearn"), "LightGBM", "lightgbm"),
+    (("implicit", "lightgbm"), "Gradient boosting (sklearn)", "sklearn"),
+    (("implicit", "lightgbm", "sklearn"), "Régression logistique (numpy)", "numpy"),
+])
+def test_replis_dll_bloquees(built, monkeypatch, blocked, model, ranker):
+    import json
+
+    import numpy as np
+
+    _block(monkeypatch, *blocked)
     from watchthis.build import main
     from watchthis.recommender import Recommender
 
     main(["als", "--synthetic"])
     assert np.abs(np.load(built.ALS_PATH)["item_factors"]).sum() > 0
     main(["ranker", "--synthetic", "--queries", "200"])
-    assert built.RANKER_FALLBACK_PATH.exists() and not built.RANKER_PATH.exists()
     report = json.loads(built.METRICS_PATH.read_text())
-    assert report["model"].startswith("Gradient boosting")
+    assert report["model"] == model
     rec = Recommender.load()
-    assert rec.ranker_name == "sklearn"
-    out = rec.recommend("un western", [], n=5)
+    assert rec.ranker_name == ranker
+    out = rec.recommend("un western", [1, 7], n=5)
     assert out["results"] and all("western" in r["genres"] for r in out["results"])
+    m = report["metrics"]
+    assert m[model]["ndcg@10"] >= m["Fusion RRF"]["ndcg@10"] * 0.8

@@ -124,22 +124,29 @@ def _evaluate(X: pd.DataFrame, y, qid, scorers: dict) -> dict:
     return out
 
 
-def _fit_lightgbm(X, y, groups, tr, te, cut, seed):
-    import lightgbm as lgb
-
-    model = lgb.LGBMRanker(
-        objective="lambdarank", n_estimators=400, learning_rate=0.05, num_leaves=31,
-        min_child_samples=40, subsample=0.8, subsample_freq=1, colsample_bytree=0.8,
-        label_gain=[0, 1, 3], verbose=-1, random_state=seed,
-    )
-    warnings.filterwarnings("ignore", category=Warning, module="lightgbm")
-    model.fit(X[tr], y[tr], group=groups[:cut], eval_set=[(X[te], y[te])], eval_group=[groups[cut:]],
-              eval_at=[10], callbacks=[lgb.early_stopping(40, verbose=False)])
-    gain = model.booster_.feature_importance("gain").round(1).tolist()
+def _clear_rankers():
     for p in (config.RANKER_PATH, config.RANKER_FALLBACK_PATH):
         p.unlink(missing_ok=True)
-    model.booster_.save_model(str(config.RANKER_PATH))
-    return model.predict, gain, "LightGBM"
+
+
+def _fit_lightgbm(X, y, groups, tr, te, cut, seed):
+    """API native de LightGBM (lgb.train) : ne dépend pas de scikit-learn."""
+    import lightgbm as lgb
+
+    params = {
+        "objective": "lambdarank", "metric": "ndcg", "eval_at": [10], "learning_rate": 0.05,
+        "num_leaves": 31, "min_data_in_leaf": 40, "bagging_fraction": 0.8, "bagging_freq": 1,
+        "feature_fraction": 0.8, "label_gain": [0, 1, 3], "verbose": -1, "seed": seed,
+    }
+    warnings.filterwarnings("ignore", category=Warning, module="lightgbm")
+    dtr = lgb.Dataset(X[tr].to_numpy(np.float64), y[tr], group=groups[:cut], feature_name=FEATURES)
+    dte = lgb.Dataset(X[te].to_numpy(np.float64), y[te], group=groups[cut:], reference=dtr)
+    booster = lgb.train(params, dtr, num_boost_round=400, valid_sets=[dte],
+                        callbacks=[lgb.early_stopping(40, verbose=False)])
+    gain = booster.feature_importance("gain").round(1).tolist()
+    _clear_rankers()
+    booster.save_model(str(config.RANKER_PATH))
+    return (lambda d: booster.predict(d.to_numpy(np.float64))), gain, "LightGBM"
 
 
 def _fit_sklearn(X, y, tr, seed):
@@ -152,11 +159,21 @@ def _fit_sklearn(X, y, tr, seed):
     model.fit(X[tr].to_numpy(), y[tr])
     sub = X[tr].sample(min(20000, int(tr.sum())), random_state=seed)
     imp = permutation_importance(model, sub.to_numpy(), y[sub.index.to_numpy()], n_repeats=2, random_state=seed)
-    for p in (config.RANKER_PATH, config.RANKER_FALLBACK_PATH):
-        p.unlink(missing_ok=True)
+    _clear_rankers()
     with open(config.RANKER_FALLBACK_PATH, "wb") as f:
         pickle.dump(model, f)
     return (lambda d: model.predict(d.to_numpy())), imp.importances_mean.round(4).tolist(), "Gradient boosting (sklearn)"
+
+
+def _fit_numpy(X, y, tr, seed):
+    """Dernier recours, sans aucune extension compilée hors numpy : régression logistique."""
+    from .linear import LinearRanker
+
+    model = LinearRanker().fit(X[tr].to_numpy(np.float64), (y[tr] > 0).astype(float), seed=seed)
+    _clear_rankers()
+    with open(config.RANKER_FALLBACK_PATH, "wb") as f:
+        pickle.dump(model, f)
+    return (lambda d: model.predict(d.to_numpy(np.float64))), np.abs(model.w).round(4).tolist(), "Régression logistique (numpy)"
 
 
 def train(rec: Recommender, ratings: pd.DataFrame, users: np.ndarray, n_queries: int = 3000, seed: int = 0) -> dict:
@@ -165,13 +182,21 @@ def train(rec: Recommender, ratings: pd.DataFrame, users: np.ndarray, n_queries:
     nq = len(groups)
     cut = int(nq * 0.8)
     tr, te = qid < cut, qid >= cut
-    try:
-        import lightgbm  # noqa: F401
-    except Exception as e:  # ImportError, OSError (DLL bloquée par Windows)…
-        print(f"  LightGBM indisponible ({type(e).__name__}) : repli sur scikit-learn.")
-        predict, gain, name = _fit_sklearn(X, y, tr, seed)
-    else:
-        predict, gain, name = _fit_lightgbm(X, y, groups, tr, te, cut, seed)
+    # Chaque bibliothèque compilée peut être absente ou bloquée (Windows Smart App
+    # Control) : on essaie la meilleure, puis on se replie.
+    attempts = [
+        ("LightGBM", lambda: _fit_lightgbm(X, y, groups, tr, te, cut, seed)),
+        ("scikit-learn", lambda: _fit_sklearn(X, y, tr, seed)),
+        ("numpy", lambda: _fit_numpy(X, y, tr, seed)),
+    ]
+    for i, (label, fit) in enumerate(attempts):
+        try:
+            predict, gain, name = fit()
+            break
+        except Exception as e:  # ImportError, OSError (DLL bloquée), LightGBMError…
+            if i == len(attempts) - 1:
+                raise
+            print(f"  {label} indisponible ({type(e).__name__}: {str(e)[:120]}) : repli sur {attempts[i + 1][0]}.")
 
     neg = lambda col: (lambda d: -d[col].fillna(99).to_numpy())  # noqa: E731
     metrics = _evaluate(X[te], y[te], qid[te], {
