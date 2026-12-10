@@ -14,7 +14,7 @@ python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 
 # Facultatif mais fortement conseillé : clé gratuite sur https://www.themoviedb.org/settings/api
-export TMDB_API_KEY=...        # clé v3 ou jeton « API Read Access Token »
+export TMDB_API_KEY=83230e84b5636b8882537a5c684a373b        # clé v3 ou jeton « API Read Access Token »
 
 python -m watchthis.build all  # télécharge MovieLens, enrichit, entraîne tout
 python -m watchthis.app        # → http://127.0.0.1:8000
