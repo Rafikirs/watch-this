@@ -27,15 +27,31 @@ def step_catalog(args) -> None:
         cat, ratings = make()
     else:
         from .data.movielens import download, load_movielens
-        from .data.tmdb import enrich
+        from .data.tmdb import api_key, enrich
 
         folder = download(args.dataset)
         min_r = args.min_ratings if args.min_ratings is not None else (5 if args.dataset == "small" else 50)
         cat, ratings = load_movielens(folder, min_r)
         cat = enrich(cat)
+        cat["source"] = "movielens"
+        if args.tmdb_extra and api_key():
+            from .data.tmdb import recent_extras
+
+            # MovieLens s'arrête à sa date de publication : on complète avec les films TMDB récents.
+            after = int(cat.year.max()) - 1
+            extra = recent_extras(after, args.tmdb_extra, exclude=set(cat.tmdb_id.dropna().astype(int)))
+            if len(extra):
+                # mettre le nombre de votes TMDB à l'échelle des notes MovieLens des films récents
+                ref = cat.n_ratings[cat.year >= after - 4].quantile(0.9)
+                scale = ref / max(extra.n_ratings.quantile(0.9), 1)
+                extra["n_ratings"] = np.maximum((extra.n_ratings * scale).round(), 1).astype(int)
+            print(f"+ {len(extra)} films TMDB sortis depuis {after} (recommandables, sans notes MovieLens).")
+            cat = pd.concat([cat, extra], ignore_index=True)
     m = 50 if not args.synthetic else 5
     gmean = float(ratings.rating.mean())
     cat["bayes_rating"] = (cat.n_ratings * cat.mean_rating + m * gmean) / (cat.n_ratings + m)
+    if "source" not in cat:
+        cat["source"] = "movielens"
     config.MODEL_DIR.mkdir(parents=True, exist_ok=True)
     cat.reset_index(drop=True).to_pickle(config.CATALOG_PATH)
     ratings.to_pickle(config.RATINGS_PATH)
@@ -76,9 +92,9 @@ def step_graph(args) -> None:
     from .sources.graph import build
 
     cat = pd.read_pickle(config.CATALOG_PATH)
-    M, ents = build(cat)
+    M, ents, idf = build(cat)
     sp.save_npz(config.GRAPH_PATH, M)
-    pd.Series(ents).to_pickle(config.GRAPH_META)
+    pd.DataFrame({"name": ents, "idf": idf}).to_pickle(config.GRAPH_META)
     print(f"Graphe : {M.shape[0]} films, {M.shape[1]} entités, {M.nnz} liens.")
 
 
@@ -105,6 +121,8 @@ def main(argv=None) -> None:
     p.add_argument("--synthetic", action="store_true", help="données inventées, pour tester sans réseau")
     p.add_argument("--embedder", choices=["auto", "fastembed", "lsa"], default="auto")
     p.add_argument("--factors", type=int, default=64)
+    p.add_argument("--tmdb-extra", type=int, default=3000,
+                   help="films TMDB récents à ajouter au catalogue (0 pour aucun ; clé TMDB requise)")
     p.add_argument("--queries", type=int, default=3000, help="requêtes simulées pour LightGBM")
     args = p.parse_args(argv)
     steps = STEPS if args.step == "all" else [args.step]

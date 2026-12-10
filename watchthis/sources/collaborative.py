@@ -86,6 +86,11 @@ class Collaborative:
         self.YtY = self.Y.T @ self.Y
         self.known = np.linalg.norm(self.Y, axis=1) > 0
 
+    def add_unknown(self) -> None:
+        """Ligne vide pour un film hors MovieLens (l'ALS ne sait rien de lui)."""
+        self.Y = np.vstack([self.Y, np.zeros((1, self.Y.shape[1]), dtype=self.Y.dtype)])
+        self.known = np.append(self.known, False)
+
     def user_vector(self, seeds: list[int], weights: list[float] | None = None) -> np.ndarray | None:
         seeds = [s for s in seeds if self.known[s]]
         if not seeds:

@@ -107,3 +107,56 @@ def test_replis_dll_bloquees(built, monkeypatch, blocked, model, ranker):
     assert out["results"] and all("western" in r["genres"] for r in out["results"])
     m = report["metrics"]
     assert m[model]["ndcg@10"] >= m["Fusion RRF"]["ndcg@10"] * 0.8
+
+
+FAKE_TMDB = {
+    "title": "People We Meet on Vacation", "original_title": "People We Meet on Vacation",
+    "release_date": "2026-01-09", "runtime": 117, "original_language": "en", "poster_path": "/p.jpg",
+    "overview": "Un film romcom : mariage, rencontre, amour.", "overview_fr": "", "title_fr": "",
+    "genre_ids": [35, 10749], "collection": "", "vote_count": 900, "vote_average": 7.1,
+    "directors": ["Réalisateur Romcom 1"], "writers": [], "cast": ["Acteur romcom 3", "Acteur romcom 7"],
+    "keywords": ["mariage", "amour"],
+}
+
+
+def test_film_hors_catalogue_via_tmdb(built, monkeypatch):
+    """Un film absent du catalogue, trouvé sur TMDB, sert de graine (A et C, pas B)."""
+    from fastapi.testclient import TestClient
+
+    import watchthis.data.tmdb as tmdb
+    from watchthis.app import app, engine
+    from watchthis.build import main
+
+    main(["ranker", "--synthetic", "--queries", "300"])  # LightGBM (les tests de repli l'ont remplacé)
+    monkeypatch.setenv("TMDB_API_KEY", "test")
+    monkeypatch.setattr(tmdb, "search", lambda q, limit=8: [
+        {"id": 999001, "title": "Les Gens qu'on rencontre en vacances", "original_title": FAKE_TMDB["title"],
+         "release_date": "2026-01-09", "poster_path": "/p.jpg", "popularity": 50}])
+    monkeypatch.setattr(tmdb, "details", lambda tid: FAKE_TMDB)
+    engine.cache_clear()
+    client = TestClient(app)
+
+    hits = client.get("/api/search", params={"q": "people we mee"}).json()
+    assert hits and hits[-1]["external"] and hits[-1]["movie_id"] is None and hits[-1]["tmdb_id"] == 999001
+
+    r = client.post("/api/recommend", json={"description": "", "movie_ids": [], "tmdb_ids": [999001]})
+    assert r.status_code == 200, r.text
+    res = r.json()["results"]
+    assert res and all(f["tmdb_id"] != 999001 for f in res)
+    # le film ressemble aux comédies romantiques : elles doivent dominer
+    assert sum({"comedie", "romance"} <= set(f["genres"]) for f in res[:10]) >= 5
+    rec, _ = engine()
+    i = rec.tmdb_to_idx[999001]
+    assert rec._seed_only[i] and not rec.collab.known[i] and rec.graph.M.shape[0] == len(rec.cat)
+    # deuxième appel : pas de nouvel ajout
+    n = len(rec.cat)
+    client.post("/api/recommend", json={"description": "drôle", "tmdb_ids": [999001]})
+    assert len(rec.cat) == n
+
+
+def test_catalog_row():
+    from watchthis.data.tmdb import EXTRA_ID_OFFSET, catalog_row
+
+    row = catalog_row(999001, FAKE_TMDB)
+    assert row["movie_id"] == EXTRA_ID_OFFSET + 999001 and row["year"] == 2026
+    assert row["genres"] == ["comedie", "romance"] and row["mean_rating"] == 3.55

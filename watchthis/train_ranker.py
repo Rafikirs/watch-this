@@ -83,7 +83,8 @@ def simulate(rec: Recommender, ratings: pd.DataFrame, users: np.ndarray, n_queri
         if not desc and not seeds:
             continue
         c = parse(desc)
-        cand = rec.candidates(c, [int(s) for s in seeds], rec.encode_query(c))
+        # 25 % des requêtes sans ALS : imite les films saisis via TMDB, inconnus de MovieLens
+        cand = rec.candidates(c, [int(s) for s in seeds], rec.encode_query(c), use_collab=rng.random() > 0.25)
         if not len(cand.idx):
             continue
         label = np.zeros(len(cand.idx))

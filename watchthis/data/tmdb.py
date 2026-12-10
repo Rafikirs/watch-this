@@ -26,15 +26,17 @@ def api_key() -> str | None:
     return os.environ.get("TMDB_API_KEY") or None
 
 
+def _auth(key: str) -> tuple[dict, dict]:
+    if key.startswith("eyJ"):  # jeton « API Read Access Token » (v4)
+        return {"Authorization": f"Bearer {key}"}, {}
+    return {}, {"api_key": key}  # clé API v3
+
+
 async def _fetch_all(ids: list[int], key: str, concurrency: int = 16) -> None:
     import httpx
 
     TMDB_CACHE.mkdir(parents=True, exist_ok=True)
-    headers, params = {}, {}
-    if key.startswith("eyJ"):  # jeton « API Read Access Token » (v4)
-        headers["Authorization"] = f"Bearer {key}"
-    else:                       # clé API v3
-        params["api_key"] = key
+    headers, params = _auth(key)
     params["append_to_response"] = "credits,keywords,translations"
     sem = asyncio.Semaphore(concurrency)
     done = 0
@@ -77,6 +79,9 @@ def _slim(d: dict) -> dict:
         {},
     )
     return {
+        "title": d.get("title") or "",
+        "vote_count": d.get("vote_count") or 0,
+        "vote_average": d.get("vote_average") or 0.0,
         "overview": d.get("overview") or "",
         "overview_fr": fr.get("overview") or "",
         "title_fr": fr.get("title") or "",
@@ -132,3 +137,83 @@ def enrich(movies: pd.DataFrame) -> pd.DataFrame:
     ]
     out["enriched"] = info.get("overview", pd.Series(index=out.index)).notna()
     return out
+
+
+# --------------------------------------------------------------------------- appels ponctuels
+def _get(path: str, **params) -> dict:
+    import httpx
+
+    key = api_key()
+    if not key:
+        raise RuntimeError("TMDB_API_KEY absente")
+    headers, auth = _auth(key)
+    r = httpx.get(f"https://api.themoviedb.org/3{path}", params={**auth, **params}, headers=headers, timeout=10)
+    r.raise_for_status()
+    return r.json()
+
+
+def search(query: str, limit: int = 8) -> list[dict]:
+    """Recherche TMDB (titres français et originaux)."""
+    res = _get("/search/movie", query=query, language="fr-FR", include_adult="false").get("results", [])
+    res.sort(key=lambda m: -(m.get("popularity") or 0))
+    return res[:limit]
+
+
+def details(tid: int) -> dict:
+    """Détails d'un film (mis en cache sur disque comme pendant le build)."""
+    path = TMDB_CACHE / f"{tid}.json"
+    if path.exists():
+        d = json.loads(path.read_text())
+        if d.get("title") or not d:
+            return d
+    d = _slim(_get(f"/movie/{tid}", append_to_response="credits,keywords,translations"))
+    TMDB_CACHE.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(d))
+    return d
+
+
+EXTRA_ID_OFFSET = 10_000_000  # identifiants des films ajoutés depuis TMDB (hors MovieLens)
+
+
+def catalog_row(tid: int, d: dict) -> dict:
+    """Ligne de catalogue pour un film connu seulement de TMDB."""
+    year = float(d["release_date"][:4]) if d.get("release_date") else float("nan")
+    rt = d.get("runtime")
+    return {
+        "movie_id": EXTRA_ID_OFFSET + int(tid), "title": d.get("title") or d.get("original_title") or "?",
+        "alt_titles": [], "year": year,
+        "genres": sorted({TMDB_GENRES[i] for i in d.get("genre_ids", []) if i in TMDB_GENRES}),
+        "tmdb_id": float(tid), "imdb_id": "", "tags": [],
+        "overview": d.get("overview", ""), "overview_fr": d.get("overview_fr", ""),
+        "title_fr": d.get("title_fr", ""), "original_title": d.get("original_title", ""),
+        "original_language": d.get("original_language", ""), "poster_path": d.get("poster_path", ""),
+        "collection": d.get("collection", ""), "runtime": float(rt) if rt else float("nan"),
+        "directors": d.get("directors", []), "writers": d.get("writers", []), "cast": d.get("cast", []),
+        "keywords": d.get("keywords", []), "enriched": True,
+        # La note TMDB (sur 10) remplace la note MovieLens (sur 5) ; ses votes, le nombre de notes.
+        "n_ratings": int(d.get("vote_count") or 0), "mean_rating": float(d.get("vote_average") or 0) / 2,
+        "source": "tmdb",
+    }
+
+
+def recent_extras(after_year: int, n: int, min_votes: int = 150, exclude: set[int] | None = None) -> pd.DataFrame:
+    """Films TMDB sortis depuis `after_year` (les plus votés), absents de MovieLens."""
+    exclude = exclude or set()
+    ids: list[int] = []
+    page = 1
+    while len(ids) < n and page <= 500:
+        data = _get("/discover/movie", sort_by="vote_count.desc", page=page, include_adult="false",
+                    **{"primary_release_date.gte": f"{after_year}-01-01", "vote_count.gte": min_votes})
+        for m in data.get("results", []):
+            if m["id"] not in exclude and len(ids) < n:
+                ids.append(m["id"])
+        if page >= data.get("total_pages", 0):
+            break
+        page += 1
+    missing = [t for t in ids if not (TMDB_CACHE / f"{t}.json").exists()
+               or not json.loads((TMDB_CACHE / f"{t}.json").read_text()).get("title")]
+    if missing:
+        print(f"Téléchargement de {len(missing)} films récents depuis TMDB …")
+        asyncio.run(_fetch_all(missing, api_key()))
+    rows = [catalog_row(t, json.loads((TMDB_CACHE / f"{t}.json").read_text())) for t in ids]
+    return pd.DataFrame([r for r in rows if r["title"] != "?"])

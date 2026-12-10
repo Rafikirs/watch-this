@@ -14,23 +14,29 @@ import scipy.sparse as sp
 KIND_WEIGHT = {"d": 3.0, "w": 1.5, "a": 1.0, "k": 0.7, "t": 0.7, "c": 3.0}
 
 
-def build(cat: pd.DataFrame, min_df: int = 2) -> tuple[sp.csr_matrix, list[str]]:
+def entity_weights(directors, writers, cast, keywords, tags, collection) -> dict[str, float]:
+    """Entités d'un film et leur poids brut (avant IDF)."""
+    items: dict[str, float] = {}
+    for d in directors:
+        items[f"d:{d}"] = KIND_WEIGHT["d"]
+    for w in writers:
+        items.setdefault(f"w:{w}", KIND_WEIGHT["w"])
+    for j, a in enumerate(list(cast)[:6]):
+        items.setdefault(f"a:{a}", KIND_WEIGHT["a"] / (1 + 0.3 * j))
+    for k in keywords:
+        items.setdefault(f"k:{k.lower()}", KIND_WEIGHT["k"])
+    for t in list(tags)[:10]:
+        items.setdefault(f"t:{t}", KIND_WEIGHT["t"])
+    if collection:
+        items[f"c:{collection}"] = KIND_WEIGHT["c"]
+    return items
+
+
+def build(cat: pd.DataFrame, min_df: int = 2) -> tuple[sp.csr_matrix, list[str], np.ndarray]:
+    """Renvoie (matrice films × entités pondérée, noms des entités, IDF des entités)."""
     rows, ents, vals = [], [], []
     for i, r in enumerate(cat.itertuples(index=False)):
-        items: dict[str, float] = {}
-        for d in r.directors:
-            items[f"d:{d}"] = KIND_WEIGHT["d"]
-        for w in r.writers:
-            items.setdefault(f"w:{w}", KIND_WEIGHT["w"])
-        for j, a in enumerate(r.cast[:6]):
-            items.setdefault(f"a:{a}", KIND_WEIGHT["a"] / (1 + 0.3 * j))
-        for k in r.keywords:
-            items.setdefault(f"k:{k.lower()}", KIND_WEIGHT["k"])
-        for t in r.tags[:10]:
-            items.setdefault(f"t:{t}", KIND_WEIGHT["t"])
-        if r.collection:
-            items[f"c:{r.collection}"] = KIND_WEIGHT["c"]
-        for e, v in items.items():
+        for e, v in entity_weights(r.directors, r.writers, r.cast, r.keywords, r.tags, r.collection).items():
             rows.append(i)
             ents.append(e)
             vals.append(v)
@@ -41,15 +47,27 @@ def build(cat: pd.DataFrame, min_df: int = 2) -> tuple[sp.csr_matrix, list[str]]
     idf = np.log(len(cat) / np.maximum(df, 1)).astype(np.float32)
     M = (M @ sp.diags(idf * keep)).tocsc()[:, keep].tocsr()
     M.eliminate_zeros()
-    return M, list(ent_names[keep])
+    return M, list(ent_names[keep]), idf[keep]
 
 
 class Graph:
-    def __init__(self, M: sp.csr_matrix):
-        self.M = M
+    def __init__(self, M: sp.csr_matrix, names: list[str] | None = None, idf: np.ndarray | None = None):
+        self.names = {n: j for j, n in enumerate(names or [])}
+        self.idf = idf if idf is not None else np.ones(M.shape[1], dtype=np.float32)
+        self._set(M)
+
+    def _set(self, M: sp.csr_matrix) -> None:
+        self.M = M.tocsr()
         # transitions film -> entité et entité -> film (lignes normalisées)
-        self.F2E = _row_norm(M)
-        self.E2F = _row_norm(M.T.tocsr())
+        self.F2E = _row_norm(self.M)
+        self.E2F = _row_norm(self.M.T.tocsr())
+
+    def add_film(self, items: dict[str, float]) -> None:
+        """Ajoute un film hors catalogue (saisi via TMDB) relié aux entités connues."""
+        cols = [self.names[e] for e in items if e in self.names]
+        vals = [items[e] * self.idf[self.names[e]] for e in items if e in self.names]
+        row = sp.csr_matrix((np.asarray(vals, np.float32), ([0] * len(cols), cols)), shape=(1, self.M.shape[1]))
+        self._set(sp.vstack([self.M, row]))
 
     def scores(self, seeds: list[int], weights: list[float] | None = None,
                restart: float = 0.3, iters: int = 12) -> np.ndarray | None:
