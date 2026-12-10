@@ -45,7 +45,7 @@ def status():
         "movies": len(rec.cat),
         "enriched": rec.enriched,
         "sources": {"A": True, "B": rec.collab is not None, "C": rec.graph is not None},
-        "ranker": "lightgbm" if rec.ranker is not None else "rrf",
+        "ranker": rec.ranker_name,
         "metrics": load_metrics().get("metrics", {}),
     }
 

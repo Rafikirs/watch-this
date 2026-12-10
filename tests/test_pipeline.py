@@ -66,3 +66,33 @@ def test_api(built):
     assert r.status_code == 200
     assert all("western" in f["genres"] for f in r.json()["results"])
     assert client.post("/api/recommend", json={"description": "", "movie_ids": []}).status_code == 400
+
+
+def test_replis_sans_implicit_ni_lightgbm(built, monkeypatch):
+    """Simule Windows Smart App Control qui bloque les DLL d'implicit et de LightGBM."""
+    import builtins
+    import json
+
+    import numpy as np
+
+    real_import = builtins.__import__
+
+    def blocked(name, *a, **k):
+        if name.split(".")[0] in ("implicit", "lightgbm"):
+            raise ImportError("DLL load failed: bloqué")
+        return real_import(name, *a, **k)
+
+    monkeypatch.setattr(builtins, "__import__", blocked)
+    from watchthis.build import main
+    from watchthis.recommender import Recommender
+
+    main(["als", "--synthetic"])
+    assert np.abs(np.load(built.ALS_PATH)["item_factors"]).sum() > 0
+    main(["ranker", "--synthetic", "--queries", "200"])
+    assert built.RANKER_FALLBACK_PATH.exists() and not built.RANKER_PATH.exists()
+    report = json.loads(built.METRICS_PATH.read_text())
+    assert report["model"].startswith("Gradient boosting")
+    rec = Recommender.load()
+    assert rec.ranker_name == "sklearn"
+    out = rec.recommend("un western", [], n=5)
+    assert out["results"] and all("western" in r["genres"] for r in out["results"])

@@ -11,6 +11,7 @@ par le même analyseur que sur le site. Étiquettes : 2 = autre film du thème,
 from __future__ import annotations
 
 import json
+import pickle
 import warnings
 from collections import Counter
 
@@ -123,14 +124,9 @@ def _evaluate(X: pd.DataFrame, y, qid, scorers: dict) -> dict:
     return out
 
 
-def train(rec: Recommender, ratings: pd.DataFrame, users: np.ndarray, n_queries: int = 3000, seed: int = 0) -> dict:
+def _fit_lightgbm(X, y, groups, tr, te, cut, seed):
     import lightgbm as lgb
 
-    print(f"Simulation de {n_queries} requêtes pour entraîner LightGBM …")
-    X, y, groups, qid = simulate(rec, ratings, users, n_queries, seed)
-    nq = len(groups)
-    cut = int(nq * 0.8)
-    tr, te = qid < cut, qid >= cut
     model = lgb.LGBMRanker(
         objective="lambdarank", n_estimators=400, learning_rate=0.05, num_leaves=31,
         min_child_samples=40, subsample=0.8, subsample_freq=1, colsample_bytree=0.8,
@@ -139,6 +135,43 @@ def train(rec: Recommender, ratings: pd.DataFrame, users: np.ndarray, n_queries:
     warnings.filterwarnings("ignore", category=Warning, module="lightgbm")
     model.fit(X[tr], y[tr], group=groups[:cut], eval_set=[(X[te], y[te])], eval_group=[groups[cut:]],
               eval_at=[10], callbacks=[lgb.early_stopping(40, verbose=False)])
+    gain = model.booster_.feature_importance("gain").round(1).tolist()
+    for p in (config.RANKER_PATH, config.RANKER_FALLBACK_PATH):
+        p.unlink(missing_ok=True)
+    model.booster_.save_model(str(config.RANKER_PATH))
+    return model.predict, gain, "LightGBM"
+
+
+def _fit_sklearn(X, y, tr, seed):
+    """Repli si LightGBM ne se charge pas : gradient boosting de scikit-learn (point par point)."""
+    from sklearn.ensemble import HistGradientBoostingRegressor
+    from sklearn.inspection import permutation_importance
+
+    model = HistGradientBoostingRegressor(max_iter=300, learning_rate=0.05, max_leaf_nodes=31,
+                                          min_samples_leaf=40, early_stopping=True, random_state=seed)
+    model.fit(X[tr].to_numpy(), y[tr])
+    sub = X[tr].sample(min(20000, int(tr.sum())), random_state=seed)
+    imp = permutation_importance(model, sub.to_numpy(), y[sub.index.to_numpy()], n_repeats=2, random_state=seed)
+    for p in (config.RANKER_PATH, config.RANKER_FALLBACK_PATH):
+        p.unlink(missing_ok=True)
+    with open(config.RANKER_FALLBACK_PATH, "wb") as f:
+        pickle.dump(model, f)
+    return (lambda d: model.predict(d.to_numpy())), imp.importances_mean.round(4).tolist(), "Gradient boosting (sklearn)"
+
+
+def train(rec: Recommender, ratings: pd.DataFrame, users: np.ndarray, n_queries: int = 3000, seed: int = 0) -> dict:
+    print(f"Simulation de {n_queries} requêtes pour entraîner le classeur …")
+    X, y, groups, qid = simulate(rec, ratings, users, n_queries, seed)
+    nq = len(groups)
+    cut = int(nq * 0.8)
+    tr, te = qid < cut, qid >= cut
+    try:
+        import lightgbm  # noqa: F401
+    except Exception as e:  # ImportError, OSError (DLL bloquée par Windows)…
+        print(f"  LightGBM indisponible ({type(e).__name__}) : repli sur scikit-learn.")
+        predict, gain, name = _fit_sklearn(X, y, tr, seed)
+    else:
+        predict, gain, name = _fit_lightgbm(X, y, groups, tr, te, cut, seed)
 
     neg = lambda col: (lambda d: -d[col].fillna(99).to_numpy())  # noqa: E731
     metrics = _evaluate(X[te], y[te], qid[te], {
@@ -146,11 +179,10 @@ def train(rec: Recommender, ratings: pd.DataFrame, users: np.ndarray, n_queries:
         "B seule (ALS)": neg("b_rank"),
         "C seule (graphe)": neg("c_rank"),
         "Fusion RRF": lambda d: d["rrf"].to_numpy(),
-        "LightGBM": lambda d: model.predict(d),
+        name: predict,
     })
-    imp = dict(sorted(zip(FEATURES, model.booster_.feature_importance("gain").round(1).tolist()),
-                      key=lambda kv: -kv[1]))
-    report = {"queries": int(nq), "test_queries": int(nq - cut), "metrics": metrics, "feature_gain": imp}
-    model.booster_.save_model(str(config.RANKER_PATH))
+    imp = dict(sorted(zip(FEATURES, gain), key=lambda kv: -kv[1]))
+    report = {"queries": int(nq), "test_queries": int(nq - cut), "model": name,
+              "metrics": metrics, "feature_importance": imp}
     config.METRICS_PATH.write_text(json.dumps(report, indent=2, ensure_ascii=False))
     return report

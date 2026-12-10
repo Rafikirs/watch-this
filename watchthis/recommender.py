@@ -56,6 +56,7 @@ class Recommender:
         self.collab = collab
         self.graph = graph
         self.ranker = ranker
+        self.ranker_name = "rrf" if ranker is None else ("lightgbm" if hasattr(ranker, "feature_importance") else "sklearn")
         self.id_to_idx = {int(m): i for i, m in enumerate(self.cat.movie_id)}
         self._genres = [set(g) for g in self.cat.genres]
         self._directors = [set(d) for d in self.cat.directors]
@@ -77,12 +78,7 @@ class Recommender:
         emb = np.load(config.EMB_PATH)
         collab = Collaborative(np.load(config.ALS_PATH)["item_factors"]) if config.ALS_PATH.exists() else None
         graph = Graph(sp.load_npz(config.GRAPH_PATH)) if config.GRAPH_PATH.exists() else None
-        ranker = None
-        if config.RANKER_PATH.exists():
-            import lightgbm as lgb
-
-            ranker = lgb.Booster(model_file=str(config.RANKER_PATH))
-        return cls(cat, emb, load_embedder(), collab, graph, ranker)
+        return cls(cat, emb, load_embedder(), collab, graph, _load_ranker())
 
     # ------------------------------------------------------------------ candidats
     def candidates(self, c: Constraints, seeds: list[int], q_text_vec: np.ndarray | None,
@@ -178,7 +174,7 @@ class Recommender:
     # ------------------------------------------------------------------ API haut niveau
     def score(self, cand: Candidates) -> np.ndarray:
         if self.ranker is not None and len(cand.idx):
-            return self.ranker.predict(cand.X.to_numpy(dtype=np.float64))
+            return np.asarray(self.ranker.predict(cand.X.to_numpy(dtype=np.float64)))
         return cand.X["rrf"].to_numpy()
 
     def encode_query(self, c: Constraints) -> np.ndarray | None:
@@ -205,7 +201,7 @@ class Recommender:
             "filters": c.describe(),
             "intent": c.semantic_text,
             "n_candidates": int(len(cand.idx)),
-            "ranker": "lightgbm" if self.ranker is not None else "rrf",
+            "ranker": self.ranker_name,
             "results": results,
         }
 
@@ -224,6 +220,23 @@ class Recommender:
             "poster": f"https://image.tmdb.org/t/p/w342{r.poster_path}" if r.poster_path else None,
             "tmdb_id": None if pd.isna(r.tmdb_id) else int(r.tmdb_id),
         }
+
+
+def _load_ranker():
+    """LightGBM si possible, sinon le repli scikit-learn, sinon rien (ordre RRF)."""
+    if config.RANKER_PATH.exists():
+        try:
+            import lightgbm as lgb
+
+            return lgb.Booster(model_file=str(config.RANKER_PATH))
+        except Exception as e:
+            print(f"⚠ LightGBM ne se charge pas ({type(e).__name__}) : relance `python -m watchthis.build ranker`.")
+    if config.RANKER_FALLBACK_PATH.exists():
+        import pickle
+
+        with open(config.RANKER_FALLBACK_PATH, "rb") as f:
+            return pickle.load(f)
+    return None
 
 
 def load_metrics() -> dict:

@@ -86,8 +86,8 @@ def step_ranker(args) -> None:
     from .recommender import Recommender
     from .train_ranker import train
 
-    if config.RANKER_PATH.exists():
-        config.RANKER_PATH.unlink()  # on simule les requêtes sans ancien classeur
+    for p_ in (config.RANKER_PATH, config.RANKER_FALLBACK_PATH):
+        p_.unlink(missing_ok=True)  # on simule les requêtes sans ancien classeur
     rec = Recommender.load()
     ratings = pd.read_pickle(config.RATINGS_PATH)
     held = np.load(config.ALS_PATH)["heldout_users"]
