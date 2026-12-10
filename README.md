@@ -1,0 +1,122 @@
+# watch-this
+
+Un petit site **local** de recommandation de films. Tu décris ce que tu cherches
+(« un film court et drôle, pas de comédie romantique »), tu ajoutes si tu veux
+des films aimés dans la même veine (un nouvel encadré apparaît après chaque film),
+et le site te propose une sélection.
+
+Aucun LLM, aucun service payant : tout tourne sur ta machine.
+
+## Démarrage
+
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+
+# Facultatif mais fortement conseillé : clé gratuite sur https://www.themoviedb.org/settings/api
+cp .env.example .env           # puis colle ta clé dans .env (ce fichier n'est jamais versionné)
+
+python -m watchthis.build all  # télécharge MovieLens, enrichit, entraîne tout
+python -m watchthis.app        # → http://127.0.0.1:8000
+```
+
+Options utiles :
+
+| Commande | Effet |
+| --- | --- |
+| `build all --dataset small` | MovieLens « latest-small » (~9 000 films, 100 000 notes) : quelques minutes, mais ALS moins bon |
+| `build all` (défaut `32m`) | MovieLens 32M, films avec au moins 50 notes (~15 000 films). Compter ~15–30 min la première fois |
+| `build all --min-ratings 20` | catalogue plus large |
+| `build all --synthetic` | données inventées, pour essayer le site sans réseau |
+| `build ranker` | ne refaire qu'une étape (`catalog`, `embed`, `als`, `graph`, `ranker`) |
+
+La clé TMDB est lue dans le fichier `.env` à la racine du projet (ou dans la
+variable d'environnement `TMDB_API_KEY`, qui est prioritaire). Ne la mets jamais
+dans un fichier suivi par git.
+
+Tout est écrit dans `data/` (ignoré par git). Les réponses TMDB sont mises en cache :
+relancer ne retélécharge que ce qui manque.
+
+**Sans clé TMDB**, le site fonctionne en mode dégradé : pas de synopsis, d'affiches,
+de durée, de langue ni de casting. Les embeddings se basent alors sur le titre, les
+genres et les tags MovieLens, le graphe sur les tags seuls, et les filtres de durée
+et de langue sont ignorés.
+
+## Comment ça marche
+
+```
+description ──► analyse par règles ──► filtres stricts (durée, époque, langue, genres voulus/exclus)
+                                   └─► texte d'intention ─┐
+films saisis ─────────────────────────────────────────────┤
+                                                          ▼
+          A. embeddings      B. ALS collaboratif     C. graphe (PageRank perso.)
+             (~150 films)       (~150 films)            (~150 films)
+                         \          |          /
+                          fusion RRF (~300 candidats)
+                                    │
+                           LightGBM (lambdarank)
+                                    │
+                               top 24 affiché
+```
+
+- **Analyse de la description (sans LLM)** — `watchthis/query.py`. Règles en
+  français et en anglais : durée (« court », « moins de 1h45 », « plus de 2h »),
+  époque (« années 80 », « récent », « avant 1990 », « entre 1995 et 2005 »), langue
+  (« coréen », « pas américain »), genres demandés et genres exclus avec gestion
+  des négations (« pas de », « sans », « ni »), et mots d'ambiance (« drôle »,
+  « flippant », « haletant ») qui deviennent des indices doux. Les filtres compris
+  sont affichés au-dessus des résultats.
+- **Source A, embeddings sémantiques** — `sources/semantic.py`. Modèle multilingue
+  open source `paraphrase-multilingual-MiniLM-L12-v2` exécuté en local via
+  `fastembed` (ONNX, ni PyTorch ni GPU). Chaque film est encodé à partir de son
+  titre, ses genres, son synopsis et ses mots-clés. La requête = la description,
+  complétée par la moyenne des films saisis. Recherche par produit scalaire numpy
+  (instantané à cette taille ; FAISS ou pgvector deviendraient utiles au-delà de
+  quelques centaines de milliers de films).
+- **Source B, filtrage collaboratif ALS** — `sources/collaborative.py`. ALS implicite
+  (`implicit`) sur les notes MovieLens ≥ 3,5, avec une confiance qui croît avec la
+  note. Les films saisis forment un nouvel utilisateur dont le vecteur est calculé
+  par *fold-in* (un pas de moindres carrés), sans réentraîner.
+- **Source C, voisins dans le graphe** — `sources/graph.py`. Graphe films ↔
+  entités (réalisateur·rices, scénaristes, premiers rôles, mots-clés, tags,
+  collection), pondéré par rareté (IDF). Marche aléatoire avec retour aux films
+  saisis (PageRank personnalisé). Les films saisis les plus proches de la
+  description pèsent davantage.
+- **Fusion** — Reciprocal Rank Fusion des trois listes, plus un petit filet de
+  films très bien notés qui respectent les filtres (utile quand la description
+  est seule).
+- **Classement LightGBM** — `train_ranker.py`. ~24 variables par candidat : scores
+  et rangs de chaque source, nombre de sources qui le proposent, similarité avec
+  la description et avec les films saisis, genres en commun, même réalisateur,
+  acteurs partagés, note bayésienne, popularité, année, durée…
+  Il est entraîné sans étiquetage manuel, sur des **requêtes simulées** : pour des
+  utilisateurs MovieLens mis de côté (exclus de l'ALS), on prend un « thème » dans
+  leurs films aimés, quelques films comme saisie, et une description générée à
+  partir des genres et mots-clés du thème, passée par le même analyseur. La cible
+  est de retrouver les autres films du thème (et plus largement ceux qu'ils ont
+  aimés). Les scores sur des requêtes de test (A seule, B seule, C seule, RRF,
+  LightGBM) sont écrits dans `data/model/metrics.json` et affichés à la fin du build.
+
+Les petites pastilles A / B / C sur chaque résultat indiquent quelles sources l'ont proposé.
+
+## Structure
+
+```
+watchthis/
+  build.py            # CLI de construction
+  app.py              # serveur FastAPI + API (/api/search, /api/recommend)
+  query.py            # analyse de la description
+  recommender.py      # candidats, variables, classement
+  train_ranker.py     # requêtes simulées + LightGBM
+  embed.py search.py text.py synthetic.py
+  data/movielens.py data/tmdb.py
+  sources/semantic.py sources/collaborative.py sources/graph.py
+  static/             # page unique (HTML/CSS/JS sans framework)
+tests/                # pytest, sur données synthétiques
+```
+
+`pytest` lance la suite (≈ 3 s, sans réseau).
+
+Données : [MovieLens](https://grouplens.org/datasets/movielens/) (GroupLens) et
+[TMDB](https://www.themoviedb.org). Ce produit utilise l'API TMDB mais n'est ni
+approuvé ni certifié par TMDB.
