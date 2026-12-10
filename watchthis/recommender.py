@@ -1,0 +1,232 @@
+"""Assemblage : contraintes -> sources A/B/C -> fusion RRF -> classement LightGBM."""
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+
+import numpy as np
+import pandas as pd
+import scipy.sparse as sp
+
+from . import config
+from .query import Constraints, parse
+from .sources import semantic
+from .sources.collaborative import Collaborative
+from .sources.graph import Graph
+
+K_PER_SOURCE = 150      # candidats retenus par source
+K_POPULAR = 40          # filet de sécurité : films bien notés qui passent les filtres
+N_CANDIDATES = 300      # après fusion
+RRF_K = 60
+
+FEATURES = [
+    "a_score", "a_rank", "b_score", "b_z", "b_rank", "c_score", "c_rank",
+    "rrf", "n_sources", "desc_sim", "seed_sim_max", "seed_sim_mean",
+    "genre_match", "avoid_match", "seed_genre_jacc", "same_director", "shared_cast",
+    "same_collection", "log_n_ratings", "bayes_rating", "year", "runtime",
+    "n_seeds", "has_desc",
+]
+
+
+@dataclass
+class Candidates:
+    idx: np.ndarray            # indices catalogue des candidats
+    X: pd.DataFrame            # variables pour le classeur
+    in_source: dict[str, np.ndarray]  # appartenance au top de chaque source (bool par candidat)
+
+
+def _ranks(scores: np.ndarray | None, mask: np.ndarray) -> np.ndarray | None:
+    """Rang (0 = meilleur) parmi les films autorisés ; inf ailleurs."""
+    if scores is None:
+        return None
+    s = np.where(mask, scores, -np.inf)
+    order = np.argsort(-s, kind="stable")
+    r = np.empty(len(s), dtype=np.float64)
+    r[order] = np.arange(len(s))
+    r[~mask | ~np.isfinite(s)] = np.inf
+    return r
+
+
+class Recommender:
+    def __init__(self, cat: pd.DataFrame, emb: np.ndarray, embedder, collab: Collaborative | None,
+                 graph: Graph | None, ranker=None):
+        self.cat = cat.reset_index(drop=True)
+        self.emb = emb
+        self.embedder = embedder
+        self.collab = collab
+        self.graph = graph
+        self.ranker = ranker
+        self.id_to_idx = {int(m): i for i, m in enumerate(self.cat.movie_id)}
+        self._genres = [set(g) for g in self.cat.genres]
+        self._directors = [set(d) for d in self.cat.directors]
+        self._cast = [set(c[:6]) for c in self.cat.cast]
+        self._coll = self.cat.collection.to_numpy(dtype=object)
+        self._log_n = np.log1p(self.cat.n_ratings.to_numpy(dtype=float))
+        self._bayes = self.cat.bayes_rating.to_numpy(dtype=float)
+        self._year = self.cat.year.to_numpy(dtype=float)
+        self._runtime = self.cat.runtime.to_numpy(dtype=float)
+        self._quality = self._bayes + 0.15 * self._log_n
+        self.enriched = bool(self.cat.get("enriched", pd.Series([False])).any())
+
+    # ------------------------------------------------------------------ chargement
+    @classmethod
+    def load(cls) -> "Recommender":
+        from .embed import load_embedder
+
+        cat = pd.read_pickle(config.CATALOG_PATH)
+        emb = np.load(config.EMB_PATH)
+        collab = Collaborative(np.load(config.ALS_PATH)["item_factors"]) if config.ALS_PATH.exists() else None
+        graph = Graph(sp.load_npz(config.GRAPH_PATH)) if config.GRAPH_PATH.exists() else None
+        ranker = None
+        if config.RANKER_PATH.exists():
+            import lightgbm as lgb
+
+            ranker = lgb.Booster(model_file=str(config.RANKER_PATH))
+        return cls(cat, emb, load_embedder(), collab, graph, ranker)
+
+    # ------------------------------------------------------------------ candidats
+    def candidates(self, c: Constraints, seeds: list[int], q_text_vec: np.ndarray | None,
+                   seed_weights: list[float] | None = None) -> Candidates:
+        n = len(self.cat)
+        mask = c.mask(self.cat)
+        mask[seeds] = False
+        if seed_weights is None:
+            if q_text_vec is not None and seeds:
+                # les films saisis les plus proches de la demande pèsent davantage
+                seed_weights = list(1.0 + np.clip(self.emb[seeds] @ q_text_vec, 0, 1))
+            else:
+                seed_weights = [1.0] * len(seeds)
+
+        qv = semantic.query_vector(self.emb, q_text_vec, seeds)
+        sa = semantic.scores(self.emb, qv)
+        sb = self.collab.scores(self.collab.user_vector(seeds, seed_weights)) if self.collab and seeds else None
+        sc = self.graph.scores(seeds, seed_weights) if self.graph is not None and seeds else None
+        if sc is not None and not np.any(sc[mask] > 0):
+            sc = None
+        sp_ = self._quality
+
+        ranks = {"A": _ranks(sa, mask), "B": _ranks(sb, mask), "C": _ranks(sc, mask), "P": _ranks(sp_, mask)}
+        if sc is not None:  # un film non atteint par le graphe n'en est pas candidat
+            ranks["C"][~(sc > 0)] = np.inf
+        limits = {"A": K_PER_SOURCE, "B": K_PER_SOURCE, "C": K_PER_SOURCE, "P": K_POPULAR}
+        weights = {"A": 1.0, "B": 1.0, "C": 1.0, "P": 0.3}
+        rrf = np.zeros(n)
+        pool = np.zeros(n, dtype=bool)
+        for k, r in ranks.items():
+            if r is None:
+                continue
+            top = r < limits[k]
+            pool |= top
+            rrf += np.where(np.isfinite(r), weights[k] / (RRF_K + r), 0.0)
+        idx = np.flatnonzero(pool)
+        idx = idx[np.argsort(-rrf[idx], kind="stable")][:N_CANDIDATES]
+
+        in_source = {k: (ranks[k][idx] < limits[k]) if ranks[k] is not None else np.zeros(len(idx), bool)
+                     for k in ("A", "B", "C")}
+        X = self._features(idx, c, seeds, q_text_vec, sa, sb, sc, ranks, rrf, in_source)
+        return Candidates(idx, X, in_source)
+
+    def _features(self, idx, c, seeds, q_text_vec, sa, sb, sc, ranks, rrf, in_source) -> pd.DataFrame:
+        nan = np.full(len(idx), np.nan)
+        f: dict[str, np.ndarray] = {}
+        f["a_score"] = sa[idx] if sa is not None else nan
+        f["a_rank"] = np.log1p(ranks["A"][idx]) if ranks["A"] is not None else nan
+        if sb is not None:
+            valid = np.isfinite(sb)
+            mu, sd = sb[valid].mean(), sb[valid].std() + 1e-8
+            f["b_score"] = np.where(np.isfinite(sb[idx]), sb[idx], np.nan)
+            f["b_z"] = (f["b_score"] - mu) / sd
+            f["b_rank"] = np.log1p(ranks["B"][idx])
+        else:
+            f["b_score"] = f["b_z"] = f["b_rank"] = nan
+        if sc is not None:
+            f["c_score"] = sc[idx] / max(sc.max(), 1e-12)
+            f["c_rank"] = np.log1p(ranks["C"][idx])
+        else:
+            f["c_score"] = f["c_rank"] = nan
+        for k in ("a_rank", "b_rank", "c_rank"):
+            f[k] = np.where(np.isfinite(f[k]), f[k], 12.0)
+        f["rrf"] = rrf[idx]
+        f["n_sources"] = sum(v.astype(float) for v in in_source.values())
+        f["desc_sim"] = self.emb[idx] @ q_text_vec if q_text_vec is not None else nan
+        if seeds:
+            sims = self.emb[idx] @ self.emb[seeds].T
+            f["seed_sim_max"], f["seed_sim_mean"] = sims.max(1), sims.mean(1)
+            sg = [self._genres[s] for s in seeds]
+            sd_ = set().union(*(self._directors[s] for s in seeds))
+            scast = set().union(*(self._cast[s] for s in seeds))
+            scoll = {self._coll[s] for s in seeds} - {""}
+            f["seed_genre_jacc"] = np.array([
+                np.mean([len(self._genres[i] & g) / max(len(self._genres[i] | g), 1) for g in sg]) for i in idx])
+            f["same_director"] = np.array([float(bool(self._directors[i] & sd_)) for i in idx])
+            f["shared_cast"] = np.array([float(len(self._cast[i] & scast)) for i in idx])
+            f["same_collection"] = np.array([float(self._coll[i] in scoll) for i in idx])
+        else:
+            for k in ("seed_sim_max", "seed_sim_mean", "seed_genre_jacc", "same_director", "shared_cast", "same_collection"):
+                f[k] = nan
+        wanted, avoid = c.wanted_genres, c.avoid_hints
+        f["genre_match"] = (np.array([len(self._genres[i] & wanted) / len(wanted) for i in idx]) if wanted else nan)
+        f["avoid_match"] = np.array([float(len(self._genres[i] & avoid)) for i in idx])
+        f["log_n_ratings"] = self._log_n[idx]
+        f["bayes_rating"] = self._bayes[idx]
+        f["year"] = self._year[idx]
+        f["runtime"] = self._runtime[idx]
+        f["n_seeds"] = np.full(len(idx), float(len(seeds)))
+        f["has_desc"] = np.full(len(idx), float(q_text_vec is not None))
+        return pd.DataFrame(f)[FEATURES]
+
+    # ------------------------------------------------------------------ API haut niveau
+    def score(self, cand: Candidates) -> np.ndarray:
+        if self.ranker is not None and len(cand.idx):
+            return self.ranker.predict(cand.X.to_numpy(dtype=np.float64))
+        return cand.X["rrf"].to_numpy()
+
+    def encode_query(self, c: Constraints) -> np.ndarray | None:
+        if not c.semantic_text:
+            return None
+        return self.embedder.encode([c.semantic_text])[0]
+
+    def recommend(self, description: str, seed_ids: list[int], n: int = 20) -> dict:
+        c = parse(description)
+        seeds = [self.id_to_idx[s] for s in dict.fromkeys(seed_ids) if s in self.id_to_idx]
+        q = self.encode_query(c)
+        cand = self.candidates(c, seeds, q)
+        s = self.score(cand)
+        order = np.argsort(-s, kind="stable")[:n]
+        results = []
+        for j in order:
+            i = int(cand.idx[j])
+            results.append({
+                **self.movie_card(i),
+                "score": float(s[j]),
+                "sources": [k for k in ("A", "B", "C") if cand.in_source[k][j]],
+            })
+        return {
+            "filters": c.describe(),
+            "intent": c.semantic_text,
+            "n_candidates": int(len(cand.idx)),
+            "ranker": "lightgbm" if self.ranker is not None else "rrf",
+            "results": results,
+        }
+
+    def movie_card(self, i: int) -> dict:
+        r = self.cat.iloc[i]
+        return {
+            "movie_id": int(r.movie_id),
+            "title": r.title,
+            "title_fr": r.title_fr or (r.alt_titles[0] if r.alt_titles else ""),
+            "year": None if pd.isna(r.year) else int(r.year),
+            "runtime": None if pd.isna(r.runtime) else int(r.runtime),
+            "genres": list(r.genres),
+            "language": r.original_language,
+            "directors": list(r.directors[:2]),
+            "overview": (r.overview_fr or r.overview or "")[:400],
+            "poster": f"https://image.tmdb.org/t/p/w342{r.poster_path}" if r.poster_path else None,
+            "tmdb_id": None if pd.isna(r.tmdb_id) else int(r.tmdb_id),
+        }
+
+
+def load_metrics() -> dict:
+    if config.METRICS_PATH.exists():
+        return json.loads(config.METRICS_PATH.read_text())
+    return {}

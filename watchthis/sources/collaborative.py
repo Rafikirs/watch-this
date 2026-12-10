@@ -1,0 +1,63 @@
+"""Source B : filtrage collaboratif ALS (implicite) appris sur MovieLens.
+
+Les notes ≥ 3,5 deviennent des préférences implicites, avec une confiance qui
+croît avec la note. Pour un nouvel utilisateur (les films saisis), on calcule
+son vecteur par « fold-in » : un seul pas de moindres carrés, à facteurs films fixés.
+"""
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import scipy.sparse as sp
+
+ALPHA = 10.0          # confiance = 1 + ALPHA * (note - 3)
+SEED_RATING = 5.0     # un film saisi compte comme un 5/5
+
+
+def confidence(r: np.ndarray) -> np.ndarray:
+    return 1.0 + ALPHA * (r - 3.0)
+
+
+def train(ratings: pd.DataFrame, n_items: int, item_index: dict[int, int],
+          factors: int = 64, reg: float = 0.05, iterations: int = 15) -> np.ndarray:
+    """Renvoie les facteurs films (n_items × factors), alignés sur le catalogue."""
+    from implicit.cpu.als import AlternatingLeastSquares
+
+    pos = ratings[ratings.rating >= 3.5]
+    users, uidx = np.unique(pos.user_id.to_numpy(), return_inverse=True)
+    items = pos.movie_id.map(item_index).to_numpy()
+    conf = confidence(pos.rating.to_numpy(np.float32)).astype(np.float32)
+    ui = sp.csr_matrix((conf, (uidx, items)), shape=(len(users), n_items))
+    model = AlternatingLeastSquares(factors=factors, regularization=reg, alpha=1.0,
+                                    iterations=iterations, random_state=42)
+    from threadpoolctl import threadpool_limits
+
+    with threadpool_limits(1, "blas"):  # recommandé par implicit
+        model.fit(ui, show_progress=True)
+    return np.asarray(model.item_factors, dtype=np.float32)
+
+
+class Collaborative:
+    def __init__(self, item_factors: np.ndarray, reg: float = 0.05):
+        self.Y = item_factors
+        self.reg = reg
+        self.YtY = self.Y.T @ self.Y
+        self.known = np.linalg.norm(self.Y, axis=1) > 0
+
+    def user_vector(self, seeds: list[int], weights: list[float] | None = None) -> np.ndarray | None:
+        seeds = [s for s in seeds if self.known[s]]
+        if not seeds:
+            return None
+        w = np.ones(len(seeds)) if weights is None else np.asarray(weights)[: len(seeds)]
+        c = confidence(np.full(len(seeds), SEED_RATING)) * w
+        Ys = self.Y[seeds]
+        A = self.YtY + (Ys.T * (c - 1.0)) @ Ys + self.reg * np.eye(self.Y.shape[1])
+        b = Ys.T @ c
+        return np.linalg.solve(A, b).astype(np.float32)
+
+    def scores(self, uvec: np.ndarray | None) -> np.ndarray | None:
+        if uvec is None:
+            return None
+        s = self.Y @ uvec
+        s[~self.known] = -np.inf
+        return s

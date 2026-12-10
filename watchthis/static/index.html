@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>watch-this</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <main>
+    <header>
+      <h1>watch<span>-</span>this</h1>
+      <p class="tagline">Dis ce qui te ferait plaisir ce soir, ajoute des films dans la même veine.</p>
+    </header>
+
+    <form id="form" autocomplete="off">
+      <label class="block">
+        <span class="label">Ce que tu cherches</span>
+        <textarea id="description" rows="3"
+          placeholder="Ex. : un film court et drôle, pas de comédie romantique"></textarea>
+      </label>
+
+      <div class="block">
+        <span class="label">Des films que tu as aimés, en lien avec ta description <em>(facultatif)</em></span>
+        <div id="slots"></div>
+      </div>
+
+      <button type="submit" id="go">Trouver des films</button>
+      <p id="warning" class="warning" hidden></p>
+    </form>
+
+    <section id="out" hidden>
+      <div id="filters" class="filters"></div>
+      <div id="results" class="grid"></div>
+    </section>
+  </main>
+
+  <footer>
+    Données : <a href="https://movielens.org" target="_blank" rel="noopener">MovieLens</a> ·
+    Ce produit utilise l'API TMDB mais n'est ni approuvé ni certifié par
+    <a href="https://www.themoviedb.org" target="_blank" rel="noopener">TMDB</a>.
+  </footer>
+
+  <template id="slot-empty">
+    <div class="slot empty">
+      <input type="text" placeholder="Titre d'un film…" aria-label="Film aimé">
+      <ul class="suggestions" role="listbox" hidden></ul>
+    </div>
+  </template>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
