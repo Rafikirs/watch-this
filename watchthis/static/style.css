@@ -68,3 +68,5 @@ button#go:disabled { opacity: .6; cursor: progress; }
 
 footer { max-width: 1080px; margin: 40px auto 24px; padding: 0 20px; color: var(--muted); font-size: 12px; }
 footer a { color: var(--muted); }
+.suggestions li.none { color: var(--muted); cursor: default; font-size: 14px; }
+.suggestions li.none:hover { background: none; }

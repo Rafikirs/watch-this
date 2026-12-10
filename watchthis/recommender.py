@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from dataclasses import dataclass
 
 import numpy as np
@@ -56,7 +57,19 @@ class Recommender:
         self.collab = collab
         self.graph = graph
         self.ranker = ranker
+        self.ranker_name = ("rrf" if ranker is None else "lightgbm" if hasattr(ranker, "feature_importance")
+                            else "numpy" if type(ranker).__name__ == "LinearRanker" else "sklearn")
+        if "source" not in self.cat:
+            self.cat["source"] = "movielens"
+        self._index()
+        self.enriched = bool(self.cat.get("enriched", pd.Series([False])).any())
+        self._lock = threading.Lock()
+
+    def _index(self) -> None:
         self.id_to_idx = {int(m): i for i, m in enumerate(self.cat.movie_id)}
+        self.tmdb_to_idx = {int(t): i for i, t in enumerate(self.cat.tmdb_id) if pd.notna(t)}
+        # films ajoutés à la volée (saisis via TMDB) : graines possibles, jamais recommandés
+        self._seed_only = (self.cat.source == "seed").to_numpy()
         self._genres = [set(g) for g in self.cat.genres]
         self._directors = [set(d) for d in self.cat.directors]
         self._cast = [set(c[:6]) for c in self.cat.cast]
@@ -66,7 +79,41 @@ class Recommender:
         self._year = self.cat.year.to_numpy(dtype=float)
         self._runtime = self.cat.runtime.to_numpy(dtype=float)
         self._quality = self._bayes + 0.15 * self._log_n
-        self.enriched = bool(self.cat.get("enriched", pd.Series([False])).any())
+
+    def add_seed_from_tmdb(self, tmdb_id: int) -> int | None:
+        """Index d'un film saisi via TMDB ; l'ajoute au catalogue en mémoire s'il n'y est pas.
+
+        Il sert de graine pour A (embedding de son synopsis) et C (ses liens dans le
+        graphe), pas pour B : l'ALS ne connaît que les films notés sur MovieLens.
+        """
+        if tmdb_id in self.tmdb_to_idx:
+            return self.tmdb_to_idx[tmdb_id]
+        from .data import tmdb
+        from .embed import movie_text
+        from .sources.graph import entity_weights
+
+        try:
+            d = tmdb.details(tmdb_id)
+        except Exception as e:
+            print(f"⚠ TMDB {tmdb_id} : {e}")
+            return None
+        if not d:
+            return None
+        row = tmdb.catalog_row(tmdb_id, d)
+        row.update(source="seed", n_ratings=0, mean_rating=float("nan"), bayes_rating=float("nan"))
+        vec = self.embedder.encode([movie_text(row)])
+        with self._lock:
+            if tmdb_id in self.tmdb_to_idx:
+                return self.tmdb_to_idx[tmdb_id]
+            self.cat = pd.concat([self.cat, pd.DataFrame([row])], ignore_index=True)
+            self.emb = np.vstack([self.emb, vec.astype(self.emb.dtype)])
+            if self.collab is not None:
+                self.collab.add_unknown()
+            if self.graph is not None:
+                self.graph.add_film(entity_weights(row["directors"], row["writers"], row["cast"],
+                                                   row["keywords"], [], row["collection"]))
+            self._index()
+        return self.tmdb_to_idx[tmdb_id]
 
     # ------------------------------------------------------------------ chargement
     @classmethod
@@ -76,19 +123,20 @@ class Recommender:
         cat = pd.read_pickle(config.CATALOG_PATH)
         emb = np.load(config.EMB_PATH)
         collab = Collaborative(np.load(config.ALS_PATH)["item_factors"]) if config.ALS_PATH.exists() else None
-        graph = Graph(sp.load_npz(config.GRAPH_PATH)) if config.GRAPH_PATH.exists() else None
-        ranker = None
-        if config.RANKER_PATH.exists():
-            import lightgbm as lgb
-
-            ranker = lgb.Booster(model_file=str(config.RANKER_PATH))
-        return cls(cat, emb, load_embedder(), collab, graph, ranker)
+        graph = None
+        if config.GRAPH_PATH.exists():
+            meta = pd.read_pickle(config.GRAPH_META) if config.GRAPH_META.exists() else None
+            if isinstance(meta, pd.DataFrame):
+                graph = Graph(sp.load_npz(config.GRAPH_PATH), list(meta.name), meta.idf.to_numpy())
+            else:  # ancien format (noms seuls)
+                graph = Graph(sp.load_npz(config.GRAPH_PATH), list(meta) if meta is not None else None)
+        return cls(cat, emb, load_embedder(), collab, graph, _load_ranker())
 
     # ------------------------------------------------------------------ candidats
     def candidates(self, c: Constraints, seeds: list[int], q_text_vec: np.ndarray | None,
-                   seed_weights: list[float] | None = None) -> Candidates:
+                   seed_weights: list[float] | None = None, use_collab: bool = True) -> Candidates:
         n = len(self.cat)
-        mask = c.mask(self.cat)
+        mask = c.mask(self.cat) & ~self._seed_only
         mask[seeds] = False
         if seed_weights is None:
             if q_text_vec is not None and seeds:
@@ -99,7 +147,7 @@ class Recommender:
 
         qv = semantic.query_vector(self.emb, q_text_vec, seeds)
         sa = semantic.scores(self.emb, qv)
-        sb = self.collab.scores(self.collab.user_vector(seeds, seed_weights)) if self.collab and seeds else None
+        sb = self.collab.scores(self.collab.user_vector(seeds, seed_weights)) if self.collab and seeds and use_collab else None
         sc = self.graph.scores(seeds, seed_weights) if self.graph is not None and seeds else None
         if sc is not None and not np.any(sc[mask] > 0):
             sc = None
@@ -178,7 +226,7 @@ class Recommender:
     # ------------------------------------------------------------------ API haut niveau
     def score(self, cand: Candidates) -> np.ndarray:
         if self.ranker is not None and len(cand.idx):
-            return self.ranker.predict(cand.X.to_numpy(dtype=np.float64))
+            return np.asarray(self.ranker.predict(cand.X.to_numpy(dtype=np.float64)))
         return cand.X["rrf"].to_numpy()
 
     def encode_query(self, c: Constraints) -> np.ndarray | None:
@@ -186,9 +234,14 @@ class Recommender:
             return None
         return self.embedder.encode([c.semantic_text])[0]
 
-    def recommend(self, description: str, seed_ids: list[int], n: int = 20) -> dict:
+    def recommend(self, description: str, seed_ids: list[int], n: int = 20,
+                  tmdb_ids: list[int] | None = None) -> dict:
         c = parse(description)
         seeds = [self.id_to_idx[s] for s in dict.fromkeys(seed_ids) if s in self.id_to_idx]
+        for t in dict.fromkeys(tmdb_ids or []):
+            i = self.add_seed_from_tmdb(int(t))
+            if i is not None and i not in seeds:
+                seeds.append(i)
         q = self.encode_query(c)
         cand = self.candidates(c, seeds, q)
         s = self.score(cand)
@@ -205,14 +258,14 @@ class Recommender:
             "filters": c.describe(),
             "intent": c.semantic_text,
             "n_candidates": int(len(cand.idx)),
-            "ranker": "lightgbm" if self.ranker is not None else "rrf",
+            "ranker": self.ranker_name,
             "results": results,
         }
 
     def movie_card(self, i: int) -> dict:
         r = self.cat.iloc[i]
         return {
-            "movie_id": int(r.movie_id),
+            "movie_id": None if r.source == "seed" else int(r.movie_id),
             "title": r.title,
             "title_fr": r.title_fr or (r.alt_titles[0] if r.alt_titles else ""),
             "year": None if pd.isna(r.year) else int(r.year),
@@ -224,6 +277,23 @@ class Recommender:
             "poster": f"https://image.tmdb.org/t/p/w342{r.poster_path}" if r.poster_path else None,
             "tmdb_id": None if pd.isna(r.tmdb_id) else int(r.tmdb_id),
         }
+
+
+def _load_ranker():
+    """LightGBM si possible, sinon le repli scikit-learn, sinon rien (ordre RRF)."""
+    if config.RANKER_PATH.exists():
+        try:
+            import lightgbm as lgb
+
+            return lgb.Booster(model_file=str(config.RANKER_PATH))
+        except Exception as e:
+            print(f"⚠ LightGBM ne se charge pas ({type(e).__name__}) : relance `python -m watchthis.build ranker`.")
+    if config.RANKER_FALLBACK_PATH.exists():
+        import pickle
+
+        with open(config.RANKER_FALLBACK_PATH, "rb") as f:
+            return pickle.load(f)
+    return None
 
 
 def load_metrics() -> dict:

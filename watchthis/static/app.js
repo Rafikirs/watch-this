@@ -1,6 +1,8 @@
 const $ = (s, el = document) => el.querySelector(s);
 const slotsEl = $("#slots");
-const chosen = new Map(); // movie_id -> film
+const chosen = new Map(); // clé -> film (clé = id catalogue, ou « t<id TMDB> » hors catalogue)
+const keyOf = (f) => (f.movie_id != null ? `m${f.movie_id}` : `t${f.tmdb_id}`);
+let catalogInfo = "";
 
 const GENRES = { action: "Action", aventure: "Aventure", animation: "Animation", famille: "Famille",
   comedie: "Comédie", crime: "Policier", documentaire: "Documentaire", drame: "Drame",
@@ -30,16 +32,22 @@ function wireSlot(slot) {
   const list = $(".suggestions", slot);
   let items = [], active = -1, timer, seq = 0;
 
+  let noMatch = false;
   const render = () => {
+    if (noMatch) {
+      list.innerHTML = `<li class="none" aria-disabled="true">Aucun film trouvé${catalogInfo}.</li>`;
+      list.hidden = false;
+      return;
+    }
     list.innerHTML = items.map((f, i) => `
       <li role="option" aria-selected="${i === active}" data-i="${i}">
-        ${thumb(f)}<span><b>${displayTitle(f)}</b><br><small>${f.year ?? ""}${f.directors?.length ? " · " + esc(f.directors[0]) : ""}</small></span>
+        ${thumb(f)}<span><b>${displayTitle(f)}</b><br><small>${f.year ?? ""}${f.directors?.length ? " · " + esc(f.directors[0]) : ""}${f.external ? " · via TMDB" : ""}</small></span>
       </li>`).join("");
     list.hidden = items.length === 0;
   };
   const pick = (f) => {
-    if (!f || chosen.has(f.movie_id)) { input.value = ""; items = []; render(); return; }
-    chosen.set(f.movie_id, f);
+    if (!f || chosen.has(keyOf(f))) { input.value = ""; items = []; render(); return; }
+    chosen.set(keyOf(f), f);
     fillSlot(slot, f);
     addEmptySlot(true);
   };
@@ -47,12 +55,13 @@ function wireSlot(slot) {
   input.addEventListener("input", () => {
     clearTimeout(timer);
     const q = input.value.trim();
-    if (q.length < 2) { items = []; render(); return; }
+    if (q.length < 2) { items = []; noMatch = false; render(); return; }
     timer = setTimeout(async () => {
       const my = ++seq;
       const r = await fetch(`/api/search?q=${encodeURIComponent(q)}`);
       if (my !== seq || !r.ok) return;
-      items = (await r.json()).filter((f) => !chosen.has(f.movie_id));
+      items = (await r.json()).filter((f) => !chosen.has(keyOf(f)));
+      noMatch = items.length === 0;
       active = items.length ? 0 : -1;
       render();
     }, 150);
@@ -61,13 +70,13 @@ function wireSlot(slot) {
     if (e.key === "ArrowDown" && items.length) { active = (active + 1) % items.length; render(); e.preventDefault(); }
     else if (e.key === "ArrowUp" && items.length) { active = (active - 1 + items.length) % items.length; render(); e.preventDefault(); }
     else if (e.key === "Enter" && !list.hidden) { e.preventDefault(); pick(items[active]); }
-    else if (e.key === "Escape") { items = []; render(); }
+    else if (e.key === "Escape") { items = []; noMatch = false; render(); }
   });
   input.addEventListener("blur", () => setTimeout(() => { list.hidden = true; }, 150));
-  input.addEventListener("focus", () => { if (items.length) list.hidden = false; });
+  input.addEventListener("focus", () => { if (items.length || noMatch) list.hidden = false; });
   list.addEventListener("mousedown", (e) => {
     const li = e.target.closest("li");
-    if (li) { e.preventDefault(); pick(items[+li.dataset.i]); }
+    if (li && li.dataset.i !== undefined) { e.preventDefault(); pick(items[+li.dataset.i]); }
   });
 }
 
@@ -75,7 +84,7 @@ function fillSlot(slot, f) {
   slot.className = "slot filled";
   slot.innerHTML = `${thumb(f)}<span class="t"><b>${displayTitle(f)}</b><small>${[f.year, fmtRuntime(f.runtime)].filter(Boolean).join(" · ")}</small></span>
     <button type="button" title="Retirer" aria-label="Retirer">×</button>`;
-  $("button", slot).addEventListener("click", () => { chosen.delete(f.movie_id); slot.remove(); });
+  $("button", slot).addEventListener("click", () => { chosen.delete(keyOf(f)); slot.remove(); });
 }
 
 // ---------------------------------------------------------------- recommandations
@@ -88,7 +97,11 @@ $("#form").addEventListener("submit", async (e) => {
   try {
     const r = await fetch("/api/recommend", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ description, movie_ids: [...chosen.keys()], n: 24 }),
+      body: JSON.stringify({
+        description, n: 24,
+        movie_ids: [...chosen.values()].filter((f) => f.movie_id != null).map((f) => f.movie_id),
+        tmdb_ids: [...chosen.values()].filter((f) => f.movie_id == null).map((f) => f.tmdb_id),
+      }),
     });
     const data = await r.json();
     if (!r.ok) throw new Error(data.detail || "Erreur");
@@ -126,6 +139,7 @@ function showResults(data) {
 // ---------------------------------------------------------------- démarrage
 addEmptySlot();
 fetch("/api/status").then((r) => r.json()).then((s) => {
+  if (s.movies && !s.tmdb_search) catalogInfo = ` dans le catalogue (${s.movies.toLocaleString("fr-FR")} films${s.year_max ? `, jusqu'à ${s.year_max}` : ""}). Ajoute une clé TMDB pour chercher tous les films`;
   if (s.detail) { $("#warning").textContent = s.detail; $("#warning").hidden = false; return; }
   if (!s.enriched) {
     $("#warning").textContent = "Catalogue sans données TMDB : pas d'affiches, et les filtres de durée et de langue sont ignorés (voir README).";

@@ -27,6 +27,7 @@ Options utiles :
 | `build all --dataset small` | MovieLens « latest-small » (~9 000 films, 100 000 notes) : quelques minutes, mais ALS moins bon |
 | `build all` (défaut `32m`) | MovieLens 32M, films avec au moins 50 notes (~15 000 films). Compter ~15–30 min la première fois |
 | `build all --min-ratings 20` | catalogue plus large |
+| `build all --tmdb-extra 5000` | nombre de films TMDB récents ajoutés au catalogue (défaut 3000, `0` pour aucun) |
 | `build all --synthetic` | données inventées, pour essayer le site sans réseau |
 | `build ranker` | ne refaire qu'une étape (`catalog`, `embed`, `als`, `graph`, `ranker`) |
 
@@ -36,6 +37,15 @@ dans un fichier suivi par git.
 
 Tout est écrit dans `data/` (ignoré par git). Les réponses TMDB sont mises en cache :
 relancer ne retélécharge que ce qui manque.
+
+**Films récents et films hors catalogue.** MovieLens s'arrête à sa date de
+publication (2018 pour `small`, fin 2023 pour `32m`). Avec une clé TMDB, le build
+ajoute les films TMDB les plus votés sortis depuis (option `--tmdb-extra`). Ils
+sont recommandables via les sources A et C, mais pas via B, puisque personne ne
+les a notés sur MovieLens. Dans les encadrés « film aimé », la recherche
+interroge aussi TMDB : **n'importe quel film** peut être saisi. S'il n'est pas
+dans le catalogue, il est ajouté à la volée comme film saisi : son synopsis est
+encodé pour A et ses réalisateur, acteurs et mots-clés le relient au graphe pour C.
 
 **Sans clé TMDB**, le site fonctionne en mode dégradé : pas de synopsis, d'affiches,
 de durée, de langue ni de casting. Les embeddings se basent alors sur le titre, les
