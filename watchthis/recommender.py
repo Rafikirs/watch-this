@@ -57,13 +57,14 @@ def _ranks(scores: np.ndarray | None, mask: np.ndarray) -> np.ndarray | None:
 
 class Recommender:
     def __init__(self, cat: pd.DataFrame, emb: np.ndarray, embedder, collab: Collaborative | None,
-                 graph: Graph | None, ranker=None, keywords: Keywords | None = None):
+                 graph: Graph | None, ranker=None, keywords: Keywords | None = None, reranker=None):
         self.cat = cat.reset_index(drop=True)
         self.emb = emb
         self.embedder = embedder
         self.collab = collab
         self.graph = graph
         self.keywords = keywords
+        self.reranker = reranker
         self.ranker = ranker
         self.ranker_name = ("rrf" if ranker is None else "lightgbm" if hasattr(ranker, "feature_importance")
                             else "numpy" if type(ranker).__name__ == "LinearRanker" else "sklearn")
@@ -146,7 +147,9 @@ class Recommender:
                 graph = Graph(sp.load_npz(config.GRAPH_PATH), list(meta) if meta is not None else None)
         embedder = load_embedder()
         kw = Keywords.load(config.KEYWORDS_PATH, embedder) if config.KEYWORDS_PATH.exists() else None
-        return cls(cat, emb, embedder, collab, graph, _load_ranker(), kw)
+        from . import rerank
+
+        return cls(cat, emb, embedder, collab, graph, _load_ranker(), kw, rerank.load())
 
     # ------------------------------------------------------------------ candidats
     def candidates(self, c: Constraints, seeds: list[int], q_text_vec: np.ndarray | None,
@@ -289,6 +292,8 @@ class Recommender:
         q = self.encode_query(c)
         cand = self.candidates(c, seeds, q)
         s = self.score(cand)
+        if self.reranker is not None and description.strip() and len(cand.idx) > 1:
+            s = self._rerank(description.strip(), cand, s)
         ranked = np.argsort(-s, kind="stable")
         order = mix_known(ranked, self.known[cand.idx[ranked]], n)
         results = []
@@ -305,8 +310,22 @@ class Recommender:
             "intent": c.semantic_text,
             "n_candidates": int(len(cand.idx)),
             "ranker": self.ranker_name,
+            "reranker": getattr(self.reranker, "model_name", None),
             "results": results,
         }
+
+    def _rerank(self, description: str, cand: Candidates, s: np.ndarray) -> np.ndarray:
+        from . import rerank
+        from .text import GENRE_LABELS
+
+        top = np.argsort(-s, kind="stable")[: rerank.N_RERANK]
+        docs = [rerank.doc_text(self.cat.iloc[int(cand.idx[j])], GENRE_LABELS) for j in top]
+        try:
+            cross = self.reranker.scores(description, docs)
+        except Exception as e:
+            print(f"⚠ Reclasseur en échec ({type(e).__name__}) : ordre du classeur conservé.")
+            return s
+        return rerank.rerank(s, cross, top)
 
     def movie_card(self, i: int) -> dict:
         r = self.cat.iloc[i]

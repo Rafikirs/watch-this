@@ -10,6 +10,7 @@ def built(tmp_path_factory, ):
 
     d = tmp_path_factory.mktemp("data")
     os.environ["WATCHTHIS_DATA"] = str(d)
+    os.environ["WATCHTHIS_RERANKER"] = "off"  # pas de téléchargement pendant les tests
     import watchthis.config as config
     importlib.reload(config)
     for mod in ["watchthis.recommender", "watchthis.embed", "watchthis.build", "watchthis.train_ranker", "watchthis.app"]:
@@ -244,3 +245,40 @@ def test_accents_conserves_pour_les_embeddings():
     c = parse("un drame sur l'après-guerre")
     assert not c.exclude and all("guerre" not in g for g in c.include)
     assert parse("pas de guerre, une comédie").exclude == [frozenset({"guerre"})]
+
+
+def test_reclasseur(built):
+    """Le reclasseur réordonne les premiers résultats d'après la description."""
+    import numpy as np
+
+    from watchthis import rerank
+    from watchthis.recommender import Recommender
+
+    class Faux:
+        model_name = "faux"
+
+        def scores(self, query, docs):  # préfère les films dont la fiche parle de « fantôme »
+            return np.array([float("fantôme" in d) for d in docs])
+
+    rec = Recommender.load()
+    assert rec.reranker is None
+    rec.reranker = Faux()
+    out = rec.recommend("un film de maison hantée", [], n=10)
+    assert out["reranker"] == "faux"
+    fiches = [rerank.doc_text(rec.cat.iloc[rec.id_to_idx[r["movie_id"]]], {}) for r in out["results"][:5]]
+    assert all("fantôme" in f for f in fiches)
+    # sans description : le reclasseur n'intervient pas
+    rec.reranker = None
+    base = rec.recommend("", [1, 7], n=10)
+    rec.reranker = Faux()
+    assert [r["movie_id"] for r in rec.recommend("", [1, 7], n=10)["results"]] == [r["movie_id"] for r in base["results"]]
+
+
+def test_rerank_garde_les_autres_derriere():
+    import numpy as np
+
+    from watchthis.rerank import rerank
+
+    s = np.array([5.0, 4.0, 3.0, 2.0, 1.0])
+    out = rerank(s, np.array([0.0, 0.0, 9.0]), np.array([0, 1, 2]))
+    assert out[2] > out[1] and out[[0, 1, 2]].min() > out[[3, 4]].max()
