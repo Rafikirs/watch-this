@@ -99,7 +99,7 @@ def step_graph(args) -> None:
 
 
 def step_ranker(args) -> None:
-    from .recommender import Recommender
+    from .recommender import N_CANDIDATES, Recommender
     from .train_ranker import train
 
     for p_ in (config.RANKER_PATH, config.RANKER_FALLBACK_PATH):
@@ -108,7 +108,8 @@ def step_ranker(args) -> None:
     ratings = pd.read_pickle(config.RATINGS_PATH)
     held = np.load(config.ALS_PATH)["heldout_users"]
     n_q = min(args.queries, 600) if args.synthetic else args.queries
-    report = train(rec, ratings, held, n_queries=n_q)
+    report = train(rec, ratings, held, n_queries=n_q, debias=args.debias)
+    print(f"Rappel des candidats (films du thème parmi les {N_CANDIDATES}) : {report['candidate_recall']:.1%}")
     print(json.dumps(report["metrics"], indent=2, ensure_ascii=False))
 
 
@@ -124,6 +125,8 @@ def main(argv=None) -> None:
     p.add_argument("--tmdb-extra", type=int, default=3000,
                    help="films TMDB récents à ajouter au catalogue (0 pour aucun ; clé TMDB requise)")
     p.add_argument("--queries", type=int, default=3000, help="requêtes simulées pour LightGBM")
+    p.add_argument("--debias", type=float, default=1.0,
+                   help="0 à 1 : poids donné aux films pertinents peu connus pendant l'entraînement (0 = aucun)")
     args = p.parse_args(argv)
     steps = STEPS if args.step == "all" else [args.step]
     for s in steps:

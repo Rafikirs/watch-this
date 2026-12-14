@@ -130,7 +130,7 @@ function showResults(data) {
         <h3>${displayTitle(f)}</h3>
         <div class="meta">${[f.year, fmtRuntime(f.runtime), f.genres.slice(0, 3).map((g) => GENRES[g] || g).join(", ")].filter(Boolean).join(" · ")}</div>
         ${f.overview ? `<div class="ov">${esc(f.overview)}</div>` : ""}
-        <div class="badges">${f.sources.map((s) => `<span class="badge ${s}" title="${esc(SOURCES[s])}">${s}</span>`).join("")}</div>
+        <div class="badges">${f.sources.map((s) => `<span class="badge ${s}" title="${esc(SOURCES[s])}">${s}</span>`).join("")}${f.discovery ? `<span class="badge disc" title="Film moins connu, proposé pour varier">découverte</span>` : ""}</div>
       </div>
     </a>`).join("");
   $("#out").scrollIntoView({ behavior: "smooth", block: "start" });

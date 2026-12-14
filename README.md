@@ -66,6 +66,8 @@ films saisis ──────────────────────�
                                     │
                            LightGBM (lambdarank)
                                     │
+                    mélange connus / découvertes
+                                    │
                                top 24 affiché
 ```
 
@@ -86,7 +88,9 @@ films saisis ──────────────────────�
 - **Source B, filtrage collaboratif ALS** — `sources/collaborative.py`. ALS implicite
   (`implicit`) sur les notes MovieLens ≥ 3,5, avec une confiance qui croît avec la
   note. Les films saisis forment un nouvel utilisateur dont le vecteur est calculé
-  par *fold-in* (un pas de moindres carrés), sans réentraîner.
+  par *fold-in* (un pas de moindres carrés), sans réentraîner. Les scores sont
+  divisés par ‖vecteur du film‖^0,5 : sans cette correction, les films très notés
+  occupaient 99 % du top 20 de B.
 - **Source C, voisins dans le graphe** — `sources/graph.py`. Graphe films ↔
   entités (réalisateur·rices, scénaristes, premiers rôles, mots-clés, tags,
   collection), pondéré par rareté (IDF). Marche aléatoire avec retour aux films
@@ -103,11 +107,37 @@ films saisis ──────────────────────�
   utilisateurs MovieLens mis de côté (exclus de l'ALS), on prend un « thème » dans
   leurs films aimés, quelques films comme saisie, et une description générée à
   partir des genres et mots-clés du thème, passée par le même analyseur. La cible
-  est de retrouver les autres films du thème (et plus largement ceux qu'ils ont
-  aimés). Les scores sur des requêtes de test (A seule, B seule, C seule, RRF,
-  LightGBM) sont écrits dans `data/model/metrics.json` et affichés à la fin du build.
+  est de retrouver les autres films du thème. Un film pertinent peu connu compte
+  davantage qu'un classique (option `--debias`, de 0 à 1), sinon le classeur
+  n'apprend que la popularité. Les utilisateurs mis de côté sont répartis en trois
+  groupes disjoints : entraînement, validation (arrêt anticipé), test (scores publiés).
+- **Mélange connus / découvertes** — `recommender.mix_known`. Les résultats suivent
+  l'ordre du classeur, en garantissant au moins 30 % de « découvertes » (films hors
+  des 10 % les plus notés) et au moins 50 % de films connus. Réglable par
+  `MIN_DISCOVERIES` et `MIN_KNOWN` dans `recommender.py`.
 
-Les petites pastilles A / B / C sur chaque résultat indiquent quelles sources l'ont proposé.
+## Mesurer la qualité
+
+Deux mesures complémentaires, à relancer après chaque modification :
+
+1. **Requêtes simulées** (`build ranker`, écrites dans `data/model/metrics.json`) :
+   nDCG@10 et précision@10 avec intervalle de confiance à 95 %, nDCG@10 sur les seuls
+   films peu connus, part de découvertes dans le top 10, rappel des candidats (part
+   des bonnes réponses présentes parmi les 300 candidats : le plafond du système),
+   comparés à deux repères, « aléatoire » et « popularité seule ». Attention : ces
+   requêtes récompensent ce qu'un utilisateur MovieLens a vu, donc la popularité.
+2. **Banc d'essai humain** (`python -m watchthis.bench`) : les requêtes de
+   `bench/requetes.json`, écrites à la main, avec pour chacune les films attendus et
+   les films hors sujet. C'est la mesure qui compte. Complète et corrige ce fichier
+   avec tes propres requêtes et tes propres attentes.
+
+   ```bash
+   python -m watchthis.bench --save bench/resultats/avant.json   # avant une modification
+   python -m watchthis.bench --compare bench/resultats/avant.json # après
+   ```
+
+Les petites pastilles A / B / C sur chaque résultat indiquent quelles sources l'ont
+proposé, la pastille « découverte » signale un film moins connu.
 
 ## Structure
 
@@ -117,7 +147,8 @@ watchthis/
   app.py              # serveur FastAPI + API (/api/search, /api/recommend)
   query.py            # analyse de la description
   recommender.py      # candidats, variables, classement
-  train_ranker.py     # requêtes simulées + LightGBM
+  train_ranker.py     # requêtes simulées + LightGBM + évaluation
+  bench.py            # banc d'essai humain (bench/requetes.json)
   embed.py search.py text.py synthetic.py
   data/movielens.py data/tmdb.py
   sources/semantic.py sources/collaborative.py sources/graph.py

@@ -12,6 +12,12 @@ import scipy.sparse as sp
 
 ALPHA = 10.0          # confiance = 1 + ALPHA * (note - 3)
 SEED_RATING = 5.0     # un film saisi compte comme un 5/5
+# Les films très notés ont des vecteurs ALS plus longs, donc des scores plus hauts :
+# sans correction, 99 % du top 20 de B fait partie des 10 % de films les plus notés.
+# Diviser par ‖vecteur‖^0,5 double le rappel des films peu connus (4,6 % → 8,8 %
+# au rang 100) pour une perte de rappel global de 4 % (0,368 → 0,353), mesuré sur
+# MovieLens 32M avec 800 utilisateurs mis de côté.
+POP_DAMPING = 0.5
 
 
 def confidence(r: np.ndarray) -> np.ndarray:
@@ -84,11 +90,13 @@ class Collaborative:
         self.Y = item_factors
         self.reg = reg
         self.YtY = self.Y.T @ self.Y
-        self.known = np.linalg.norm(self.Y, axis=1) > 0
+        self._norm = np.linalg.norm(self.Y, axis=1)
+        self.known = self._norm > 0
 
     def add_unknown(self) -> None:
         """Ligne vide pour un film hors MovieLens (l'ALS ne sait rien de lui)."""
         self.Y = np.vstack([self.Y, np.zeros((1, self.Y.shape[1]), dtype=self.Y.dtype)])
+        self._norm = np.append(self._norm, 0.0)
         self.known = np.append(self.known, False)
 
     def user_vector(self, seeds: list[int], weights: list[float] | None = None) -> np.ndarray | None:
@@ -105,6 +113,6 @@ class Collaborative:
     def scores(self, uvec: np.ndarray | None) -> np.ndarray | None:
         if uvec is None:
             return None
-        s = self.Y @ uvec
+        s = (self.Y @ uvec) / np.maximum(self._norm, 1e-6) ** POP_DAMPING
         s[~self.known] = -np.inf
         return s

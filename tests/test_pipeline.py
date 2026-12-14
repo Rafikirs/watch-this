@@ -175,3 +175,64 @@ def test_catalog_row():
     row = catalog_row(999001, FAKE_TMDB)
     assert row["movie_id"] == EXTRA_ID_OFFSET + 999001 and row["year"] == 2026
     assert row["genres"] == ["comedie", "romance"] and row["mean_rating"] == 3.55
+
+
+def test_melange_connus_decouvertes():
+    import numpy as np
+
+    from watchthis.recommender import mix_known
+
+    ranked = np.arange(40)
+    known = np.ones(40, bool)
+    known[[12, 20, 25, 33]] = False
+    out = mix_known(ranked, known, 10)
+    assert len(out) == len(set(out)) == 10
+    assert (~known[out]).sum() == 3            # au moins 30 % de découvertes, pas plus que nécessaire
+    assert list(out[:3]) == [0, 1, 2]         # l'ordre du classeur est respecté tant que les parts le sont
+    # que des découvertes en tête : au moins la moitié de films connus s'il y en a
+    known = np.zeros(40, bool)
+    known[[15, 16, 30, 31, 32]] = True
+    out = mix_known(ranked, known, 10)
+    assert known[out].sum() == 5
+    assert list(mix_known(np.arange(4), np.ones(4, bool), 10)) == [0, 1, 2, 3]
+
+
+def test_metriques_honnetes(built):
+    import json
+
+    report = json.loads(built.METRICS_PATH.read_text())
+    assert set(report["queries"]) == {"train", "val", "test"}
+    assert 0 < report["candidate_recall"] <= 1
+    m = report["metrics"]
+    for k in ("Popularité seule", "Aléatoire (parmi les candidats)", "LightGBM"):
+        assert k in m
+    lo, hi = m["LightGBM"]["ndcg@10 IC95"]
+    assert lo <= m["LightGBM"]["ndcg@10"] <= hi
+
+
+def test_utilisateurs_disjoints():
+    import numpy as np
+
+    from watchthis.train_ranker import split_users
+
+    parts = split_users(np.arange(1000))
+    assert sum(len(p) for p in parts.values()) == 1000
+    assert not set(parts["train"]) & set(parts["test"]) and not set(parts["val"]) & set(parts["test"])
+
+
+def test_banc_d_essai(built, tmp_path):
+    import json
+
+    from watchthis.bench import run
+    from watchthis.recommender import Recommender
+
+    rec = Recommender.load()
+    westerns = list(rec.cat[rec.cat.theme == 6].title[:6])
+    queries = [{"id": "western", "description": "un western", "films": [westerns[0]],
+                "attendus": westerns[1:], "hors_sujet": list(rec.cat[rec.cat.theme == 1].title[:3])},
+               {"id": "inconnu", "description": "", "films": ["Titre qui n'existe pas"], "attendus": []}]
+    out = run(rec, queries, verbose=False)
+    # 24 résultats parmi ~60 westerns : on en retrouve une partie, aucune comédie romantique
+    assert out["queries"][0]["rappel@24"] >= 0.2 and out["queries"][0]["hors-sujet@24"] == 0
+    assert out["missing"] == ["inconnu : Titre qui n'existe pas"]
+    json.dumps(out)

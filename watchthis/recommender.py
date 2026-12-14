@@ -20,6 +20,9 @@ K_POPULAR = 40          # filet de sécurité : films bien notés qui passent le
 P_SCOPE = 2 * K_PER_SOURCE  # … pris parmi les films déjà proches de la demande (rang < P_SCOPE dans A, B ou C)
 N_CANDIDATES = 300      # après fusion
 RRF_K = 60
+KNOWN_QUANTILE = 0.90   # « connu » = parmi les 10 % de films les plus notés du catalogue
+MIN_DISCOVERIES = 0.3   # au moins 30 % de films peu connus dans les résultats…
+MIN_KNOWN = 0.5         # … et au moins 50 % de films connus, s'il y a de quoi
 
 FEATURES = [
     "a_score", "a_rank", "b_score", "b_z", "b_rank", "c_score", "c_rank",
@@ -80,6 +83,10 @@ class Recommender:
         self._year = self.cat.year.to_numpy(dtype=float)
         self._runtime = self.cat.runtime.to_numpy(dtype=float)
         self._quality = self._bayes + 0.15 * self._log_n
+        n_r = self.cat.n_ratings.to_numpy(dtype=float)
+        ref = n_r[~self._seed_only]
+        self.known_threshold = float(np.quantile(ref, KNOWN_QUANTILE)) if len(ref) else np.inf
+        self.known = n_r >= self.known_threshold
 
     def add_seed_from_tmdb(self, tmdb_id: int) -> int | None:
         """Index d'un film saisi via TMDB ; l'ajoute au catalogue en mémoire s'il n'y est pas.
@@ -255,7 +262,8 @@ class Recommender:
         q = self.encode_query(c)
         cand = self.candidates(c, seeds, q)
         s = self.score(cand)
-        order = np.argsort(-s, kind="stable")[:n]
+        ranked = np.argsort(-s, kind="stable")
+        order = mix_known(ranked, self.known[cand.idx[ranked]], n)
         results = []
         for j in order:
             i = int(cand.idx[j])
@@ -263,6 +271,7 @@ class Recommender:
                 **self.movie_card(i),
                 "score": float(s[j]),
                 "sources": [k for k in ("A", "B", "C") if cand.in_source[k][j]],
+                "discovery": not bool(self.known[i]),
             })
         return {
             "filters": c.describe(),
@@ -287,6 +296,59 @@ class Recommender:
             "poster": f"https://image.tmdb.org/t/p/w342{r.poster_path}" if r.poster_path else None,
             "tmdb_id": None if pd.isna(r.tmdb_id) else int(r.tmdb_id),
         }
+
+
+def mix_known(ranked: np.ndarray, known: np.ndarray, n: int,
+              min_discoveries: float = MIN_DISCOVERIES, min_known: float = MIN_KNOWN,
+              reach: int | None = None) -> np.ndarray:
+    """Mélange films connus et découvertes dans les `n` premiers résultats.
+
+    `ranked` est l'ordre du classeur, `known` dit pour chaque position si le film
+    est « connu ». On suit l'ordre du classeur, sauf quand l'une des deux
+    familles prend du retard sur sa part minimale : on prend alors le meilleur
+    film de cette famille. Les découvertes ne sont cherchées que parmi les
+    3 × n premiers (au moins 50) pour ne pas remonter un film peu pertinent.
+    """
+    ranked, known = np.asarray(ranked), np.asarray(known, dtype=bool)
+    reach = len(ranked) if reach is None else reach
+    pools = {True: [int(j) for j, k in zip(ranked, known) if k],
+             False: [int(j) for j, k in zip(ranked[:reach], known[:reach]) if not k]}
+    pos = {int(j): r for r, j in enumerate(ranked)}
+    taken: set[int] = set()
+    out: list[int] = []
+    count = {True: 0, False: 0}
+
+    def pop(family: bool) -> int | None:
+        while pools[family] and pools[family][0] in taken:
+            pools[family].pop(0)
+        return pools[family].pop(0) if pools[family] else None
+
+    while len(out) < min(n, len(ranked)):
+        c = len(out) + 1
+        pick = None
+        if count[False] < int(c * min_discoveries):
+            pick = pop(False)
+            fam = False
+        if pick is None and count[True] < int(c * min_known):
+            pick = pop(True)
+            fam = True
+        if pick is None:  # ordre du classeur
+            heads = [(f, p) for f in (True, False) for p in [pop(f)] if p is not None]
+            if not heads:
+                rest = [int(j) for j in ranked if int(j) not in taken]
+                if not rest:
+                    break
+                fam, pick = None, rest[0]
+            else:
+                heads.sort(key=lambda fp: pos[fp[1]])
+                (fam, pick), *others = heads
+                for f, p in others:  # on remet en tête de file celui qu'on n'a pas pris
+                    pools[f].insert(0, p)
+        taken.add(pick)
+        out.append(pick)
+        if fam is not None:
+            count[fam] += 1
+    return np.array(out, dtype=int)
 
 
 def _load_ranker():

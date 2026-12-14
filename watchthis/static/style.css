@@ -64,6 +64,7 @@ button#go:disabled { opacity: .6; cursor: progress; }
 .badges { display: flex; gap: 4px; margin-top: 2px; }
 .badge { font-size: 11px; font-weight: 700; border-radius: 4px; padding: 0 5px; color: #0f1115; }
 .badge.A { background: var(--a); } .badge.B { background: var(--b); } .badge.C { background: var(--c); }
+.badge.disc { background: transparent; color: var(--muted, #9aa3b2); border: 1px solid currentColor; font-weight: 600; }
 .empty-msg { color: var(--muted); }
 
 footer { max-width: 1080px; margin: 40px auto 24px; padding: 0 20px; color: var(--muted); font-size: 12px; }
