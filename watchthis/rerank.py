@@ -18,7 +18,7 @@ import os
 import numpy as np
 
 DEFAULT_MODEL = "jinaai/jina-reranker-v2-base-multilingual"
-N_RERANK = 40          # films relus par le reclasseur
+N_RERANK = 30          # films relus par le reclasseur (~2 s sur un processeur courant)
 WEIGHT = 1.0           # poids du reclasseur face au classeur (scores centrés-réduits)
 MAX_CHARS = 700        # longueur de la fiche envoyée au reclasseur
 
@@ -57,11 +57,12 @@ def load() -> Reranker | None:
         return None
 
 
-def rerank(scores: np.ndarray, cross: np.ndarray, top: np.ndarray, weight: float = WEIGHT) -> np.ndarray:
+def rerank(scores: np.ndarray, cross: np.ndarray, top: np.ndarray, weight: float | None = None) -> np.ndarray:
     """Nouveaux scores : les `top` premiers sont reclassés, ils restent devant les autres."""
     out = np.asarray(scores, dtype=np.float64).copy()
     if len(top) < 2:
         return out
+    weight = WEIGHT if weight is None else weight
     combined = _z(out[top]) + weight * _z(np.asarray(cross, dtype=np.float64))
     rest = np.setdiff1d(np.arange(len(out)), top)
     floor = out[rest].max() if len(rest) else 0.0

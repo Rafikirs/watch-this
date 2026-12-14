@@ -66,7 +66,7 @@ films saisis ──────────────────────�
                                     │
                            LightGBM (lambdarank)
                                     │
-          reclasseur croisé local (40 premiers, si description)
+          reclasseur croisé local (30 premiers, si description)
                                     │
                     mélange connus / découvertes
                                     │
@@ -123,8 +123,10 @@ films saisis ──────────────────────�
   groupes disjoints : entraînement, validation (arrêt anticipé), test (scores publiés).
 - **Reclasseur croisé** — `rerank.py`. Un modèle local (ONNX via `fastembed`,
   téléchargé au premier lancement) lit la description et la fiche de chacun des
-  40 premiers films ensemble et note leur adéquation ; ce score est combiné à
-  celui de LightGBM. Ce n'est pas un LLM génératif. `WATCHTHIS_RERANKER=off`
+  30 premiers films ensemble et note leur adéquation ; ce score est combiné à
+  celui de LightGBM. Ce n'est pas un LLM génératif. Modèle par défaut :
+  `jinaai/jina-reranker-v2-base-multilingual` (1,1 Go, licence CC BY-NC 4.0, usage
+  non commercial), compter environ 2 s de plus par recherche. `WATCHTHIS_RERANKER=off`
   le désactive, `WATCHTHIS_RERANKER=<modèle>` en choisit un autre.
 - **Mélange connus / découvertes** — `recommender.mix_known`. Les résultats suivent
   l'ordre du classeur, en garantissant au moins 30 % de « découvertes » (films hors
