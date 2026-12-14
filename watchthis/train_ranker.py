@@ -6,7 +6,10 @@ Pas de LLM ni d'étiquetage manuel : pour un utilisateur MovieLens mis de côté
 saisis, et on rédige une description à partir des genres et mots-clés communs du
 thème (parfois avec une contrainte de durée ou d'époque). La description passe
 par le même analyseur que sur le site. Étiquettes : 2 = autre film du thème,
-1 = autre film aimé par l'utilisateur, 0 = le reste.
+0 = le reste. Les autres films aimés par l'utilisateur, mais hors du thème, ne
+comptent pas : sur MovieLens ce sont surtout les grands classiques (tout le
+monde aime Pulp Fiction), et les récompenser apprenait au classeur à les
+proposer quel que soit le film saisi.
 """
 from __future__ import annotations
 
@@ -88,7 +91,6 @@ def simulate(rec: Recommender, ratings: pd.DataFrame, users: np.ndarray, n_queri
         if not len(cand.idx):
             continue
         label = np.zeros(len(cand.idx))
-        label[np.isin(cand.idx, liked)] = 1
         label[np.isin(cand.idx, theme)] = 2
         if label.max() == 0:
             continue

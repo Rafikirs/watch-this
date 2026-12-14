@@ -52,6 +52,21 @@ def test_chaque_source_produit_des_candidats(built):
         assert cand.in_source[k].any(), k
 
 
+def test_films_populaires_seulement_si_proches(built):
+    """Un film seul, sans description ni ALS (film récent saisi via TMDB) : les films
+    les mieux notés du catalogue n'entrent pas d'office dans les candidats."""
+    import numpy as np
+
+    from watchthis.query import parse
+    from watchthis.recommender import P_SCOPE, Recommender
+
+    rec = Recommender.load()
+    for seed in np.flatnonzero(rec.cat.theme == 0)[:5]:
+        cand = rec.candidates(parse(""), [int(seed)], None, use_collab=False)
+        rang = np.expm1(np.minimum(cand.X.a_rank, cand.X.c_rank).to_numpy())
+        assert (rang < P_SCOPE).all()
+
+
 def test_api(built):
     from fastapi.testclient import TestClient
 

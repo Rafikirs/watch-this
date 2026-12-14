@@ -16,7 +16,8 @@ from .sources.collaborative import Collaborative
 from .sources.graph import Graph
 
 K_PER_SOURCE = 150      # candidats retenus par source
-K_POPULAR = 40          # filet de sécurité : films bien notés qui passent les filtres
+K_POPULAR = 40          # filet de sécurité : films bien notés qui passent les filtres…
+P_SCOPE = 2 * K_PER_SOURCE  # … pris parmi les films déjà proches de la demande (rang < P_SCOPE dans A, B ou C)
 N_CANDIDATES = 300      # après fusion
 RRF_K = 60
 
@@ -153,9 +154,18 @@ class Recommender:
             sc = None
         sp_ = self._quality
 
-        ranks = {"A": _ranks(sa, mask), "B": _ranks(sb, mask), "C": _ranks(sc, mask), "P": _ranks(sp_, mask)}
+        ranks = {"A": _ranks(sa, mask), "B": _ranks(sb, mask), "C": _ranks(sc, mask)}
         if sc is not None:  # un film non atteint par le graphe n'en est pas candidat
             ranks["C"][~(sc > 0)] = np.inf
+        # Filet « films bien notés » : seulement parmi les films déjà un peu pertinents.
+        # Sans cette borne, les classiques les plus notés (Pulp Fiction, Le Parrain…)
+        # entraient dans chaque liste, quel que soit le film saisi, et le classeur,
+        # très sensible à la popularité, les mettait en tête.
+        near = np.zeros(n, dtype=bool)
+        for r in ranks.values():
+            if r is not None:
+                near |= r < P_SCOPE
+        ranks["P"] = _ranks(sp_, mask & near) if near.any() else _ranks(sp_, mask)
         limits = {"A": K_PER_SOURCE, "B": K_PER_SOURCE, "C": K_PER_SOURCE, "P": K_POPULAR}
         weights = {"A": 1.0, "B": 1.0, "C": 1.0, "P": 0.3}
         rrf = np.zeros(n)
