@@ -35,7 +35,7 @@ HARD_GENRES: list[tuple[str, tuple[str, ...]]] = [
     (r"drames?|dramas?", ("drame",)),
     (r"fantasy|heroic fantasy|fantastique", ("fantastique",)),
     (r"policiers?|polars?|crime|gangsters?|mafia|braquages?|heists?", ("crime",)),
-    (r"films? de guerre|\bguerre\b|\bwar\b", ("guerre",)),
+    (r"films? de guerre|war movies?|war films?", ("guerre",)),
     (r"westerns?", ("western",)),
     (r"mysteres?|myster(?:y|ies)|whodunit", ("mystere",)),
     (r"films? historiques?|historiques?|biopics?|period pieces?", ("histoire",)),
@@ -52,6 +52,7 @@ SOFT_GENRES: list[tuple[str, tuple[str, ...]]] = [
     (r"tristes?|emouvants?|touchants?|bouleversants?|poignants?|melancoliques?", ("drame",)),
     (r"epiques?|quetes?", ("aventure",)),
     (r"explosions?|bastons?|combats?|courses? poursuites?", ("action",)),
+    (r"(?<!apres-)(?<!apres )\bguerre\b|\bwar\b|soldats?|militaires?", ("guerre",)),
 ]
 LANGUAGES: list[tuple[str, str]] = [
     (r"francais(?:e|es)?|francophones?|french|en vf", "fr"),
@@ -252,6 +253,8 @@ def _scan(segment: str, negated: bool, c: Constraints) -> str:
     for pat, genres in SOFT_GENRES:
         if re.search(_W.format(pat), seg):
             (c.avoid_hints if negated else c.hints).update(genres)
+            if negated and genres == ("guerre",):  # « pas de guerre » : exclusion nette
+                c.exclude.append(frozenset(genres))
     for pat, lang in LANGUAGES:
         if re.search(_W.format(pat), seg):
             (c.exclude_languages if negated else c.languages).add(lang)
@@ -296,5 +299,17 @@ def parse(description: str) -> Constraints:
     sem = " ".join(dict.fromkeys(genre_words + words))
     sem = re.sub(r"\b(?:je|j'|veux|voudrais|cherche|un|une|des|le|la|les|de|du|d'|film|films|movie|a|qui|soit|avec|est|on|me|moi|pour|ce|soir|regarder|voir|truc|ou|et|or|and|quelque|chose)\b", " ", sem)
     sem = re.sub(r"\s+", " ", sem).strip()
-    c.semantic_text = sem if len(sem) >= 3 else ""
+    c.semantic_text = _restore_accents(sem, raw) if len(sem) >= 3 else ""
     return c
+
+
+def _restore_accents(text: str, raw: str) -> str:
+    """Remet les accents de la saisie d'origine (l'analyse travaille sans accents).
+
+    Le modèle d'embeddings ne reconnaît pas « hantee » ou « emouvant » : sans
+    accents, ces mots tombent sur des films sans rapport.
+    """
+    orig: dict[str, str] = {}
+    for w in re.findall(r"[^\W\d_]+(?:['-][^\W\d_]+)*", raw.lower().replace("’", "'")):
+        orig.setdefault(strip_accents(w), w)
+    return " ".join(orig.get(w, w) for w in text.split())
