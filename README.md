@@ -29,7 +29,7 @@ Options utiles :
 | `build all --min-ratings 20` | catalogue plus large |
 | `build all --tmdb-extra 5000` | nombre de films TMDB récents ajoutés au catalogue (défaut 3000, `0` pour aucun) |
 | `build all --synthetic` | données inventées, pour essayer le site sans réseau |
-| `build ranker` | ne refaire qu'une étape (`catalog`, `embed`, `als`, `graph`, `ranker`) |
+| `build ranker` | ne refaire qu'une étape (`catalog`, `embed`, `keywords`, `als`, `graph`, `ranker`) |
 
 La clé TMDB est lue dans le fichier `.env` à la racine du projet (ou dans la
 variable d'environnement `TMDB_API_KEY`, qui est prioritaire). Ne la mets jamais
@@ -59,12 +59,16 @@ description ──► analyse par règles ──► filtres stricts (durée, ép
                                    └─► texte d'intention ─┐
 films saisis ─────────────────────────────────────────────┤
                                                           ▼
-          A. embeddings      B. ALS collaboratif     C. graphe (PageRank perso.)
-             (~150 films)       (~150 films)            (~150 films)
-                         \          |          /
+   A. embeddings   K. mots-clés   B. ALS collaboratif   C. graphe (PageRank perso.)
+    (~150 films)   (~150 films)     (~150 films)          (~150 films)
+                \          \            |              /
                           fusion RRF (~300 candidats)
                                     │
                            LightGBM (lambdarank)
+                                    │
+          reclasseur croisé local (30 premiers, si description)
+                                    │
+                    mélange connus / découvertes
                                     │
                                top 24 affiché
 ```
@@ -74,8 +78,16 @@ films saisis ──────────────────────�
   époque (« années 80 », « récent », « avant 1990 », « entre 1995 et 2005 »), langue
   (« coréen », « pas américain »), genres demandés et genres exclus avec gestion
   des négations (« pas de », « sans », « ni »), et mots d'ambiance (« drôle »,
-  « flippant », « haletant ») qui deviennent des indices doux. Les filtres compris
-  sont affichés au-dessus des résultats.
+  « flippant », « haletant ») qui deviennent des indices : tant qu'au moins 50 films
+  conviennent, on reste dans les genres qu'ils évoquent. Les filtres compris sont
+  affichés au-dessus des résultats. Le texte envoyé aux embeddings garde les accents
+  de la saisie (« hantée », pas « hantee »).
+- **Source K, mots-clés** — `sources/keywords.py`. Les ~17 000 mots-clés TMDB et
+  tags MovieLens sont encodés une fois par le même modèle ; les expressions de la
+  description sont rapprochées des mots-clés qui veulent dire la même chose, même
+  en anglais (« maison hantée » ≈ « haunted house »), puis chaque film est noté
+  par ses mots-clés reconnus, pondérés par leur rareté. Bien plus précis que les
+  embeddings de synopsis pour une description courte.
 - **Source A, embeddings sémantiques** — `sources/semantic.py`. Modèle multilingue
   open source `paraphrase-multilingual-MiniLM-L12-v2` exécuté en local via
   `fastembed` (ONNX, ni PyTorch ni GPU). Chaque film est encodé à partir de son
@@ -86,7 +98,9 @@ films saisis ──────────────────────�
 - **Source B, filtrage collaboratif ALS** — `sources/collaborative.py`. ALS implicite
   (`implicit`) sur les notes MovieLens ≥ 3,5, avec une confiance qui croît avec la
   note. Les films saisis forment un nouvel utilisateur dont le vecteur est calculé
-  par *fold-in* (un pas de moindres carrés), sans réentraîner.
+  par *fold-in* (un pas de moindres carrés), sans réentraîner. Les scores sont
+  divisés par ‖vecteur du film‖^0,5 : sans cette correction, les films très notés
+  occupaient 99 % du top 20 de B.
 - **Source C, voisins dans le graphe** — `sources/graph.py`. Graphe films ↔
   entités (réalisateur·rices, scénaristes, premiers rôles, mots-clés, tags,
   collection), pondéré par rareté (IDF). Marche aléatoire avec retour aux films
@@ -103,11 +117,34 @@ films saisis ──────────────────────�
   utilisateurs MovieLens mis de côté (exclus de l'ALS), on prend un « thème » dans
   leurs films aimés, quelques films comme saisie, et une description générée à
   partir des genres et mots-clés du thème, passée par le même analyseur. La cible
-  est de retrouver les autres films du thème (et plus largement ceux qu'ils ont
-  aimés). Les scores sur des requêtes de test (A seule, B seule, C seule, RRF,
-  LightGBM) sont écrits dans `data/model/metrics.json` et affichés à la fin du build.
+  est de retrouver les autres films du thème. Un film pertinent peu connu compte
+  davantage qu'un classique (option `--debias`, de 0 à 1), sinon le classeur
+  n'apprend que la popularité. Les utilisateurs mis de côté sont répartis en trois
+  groupes disjoints : entraînement, validation (arrêt anticipé), test (scores publiés).
+- **Reclasseur croisé** — `rerank.py`. Un modèle local (ONNX via `fastembed`,
+  téléchargé au premier lancement) lit la description et la fiche de chacun des
+  30 premiers films ensemble et note leur adéquation ; ce score est combiné à
+  celui de LightGBM. Ce n'est pas un LLM génératif. Modèle par défaut :
+  `jinaai/jina-reranker-v2-base-multilingual` (1,1 Go, licence CC BY-NC 4.0, usage
+  non commercial), compter environ 2 s de plus par recherche. `WATCHTHIS_RERANKER=off`
+  le désactive, `WATCHTHIS_RERANKER=<modèle>` en choisit un autre.
+- **Mélange connus / découvertes** — `recommender.mix_known`. Les résultats suivent
+  l'ordre du classeur, en garantissant au moins 30 % de « découvertes » (films hors
+  des 10 % les plus notés) et au moins 50 % de films connus. Réglable par
+  `MIN_DISCOVERIES` et `MIN_KNOWN` dans `recommender.py`.
 
-Les petites pastilles A / B / C sur chaque résultat indiquent quelles sources l'ont proposé.
+## Mesurer la qualité
+
+Le build écrit dans `data/model/metrics.json` les scores sur des requêtes simulées de
+test : nDCG@10 et précision@10 avec intervalle de confiance à 95 %, nDCG@10 sur les
+seuls films peu connus, part de découvertes dans le top 10 et rappel des candidats
+(part des bonnes réponses présentes parmi les 300 candidats, le plafond du système),
+comparés à deux repères, « aléatoire » et « popularité seule ». Ces requêtes
+récompensent ce qu'un utilisateur MovieLens a vu, donc la popularité : un score
+plus haut n'est pas forcément un site plus utile.
+
+Les petites pastilles A / B / C / K sur chaque résultat indiquent quelles sources l'ont
+proposé, la pastille « découverte » signale un film moins connu.
 
 ## Structure
 
@@ -117,7 +154,7 @@ watchthis/
   app.py              # serveur FastAPI + API (/api/search, /api/recommend)
   query.py            # analyse de la description
   recommender.py      # candidats, variables, classement
-  train_ranker.py     # requêtes simulées + LightGBM
+  train_ranker.py     # requêtes simulées + LightGBM + évaluation
   embed.py search.py text.py synthetic.py
   data/movielens.py data/tmdb.py
   sources/semantic.py sources/collaborative.py sources/graph.py

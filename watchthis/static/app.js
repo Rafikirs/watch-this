@@ -10,7 +10,8 @@ const GENRES = { action: "Action", aventure: "Aventure", animation: "Animation",
   musical: "Musical", mystere: "Mystère", romance: "Romance", sf: "SF", thriller: "Thriller",
   guerre: "Guerre", western: "Western" };
 const SOURCES = { A: "A · proche de ta description", B: "B · aimé par des gens aux goûts proches",
-  C: "C · liens avec tes films (réalisateur, acteurs, mots-clés)" };
+  C: "C · liens avec tes films (réalisateur, acteurs, mots-clés)",
+  K: "K · mots-clés qui correspondent à ta description" };
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const thumb = (f, cls = "") => f.poster
@@ -130,7 +131,7 @@ function showResults(data) {
         <h3>${displayTitle(f)}</h3>
         <div class="meta">${[f.year, fmtRuntime(f.runtime), f.genres.slice(0, 3).map((g) => GENRES[g] || g).join(", ")].filter(Boolean).join(" · ")}</div>
         ${f.overview ? `<div class="ov">${esc(f.overview)}</div>` : ""}
-        <div class="badges">${f.sources.map((s) => `<span class="badge ${s}" title="${esc(SOURCES[s])}">${s}</span>`).join("")}</div>
+        <div class="badges">${f.sources.map((s) => `<span class="badge ${s}" title="${esc(SOURCES[s])}">${s}</span>`).join("")}${f.discovery ? `<span class="badge disc" title="Film moins connu, proposé pour varier">découverte</span>` : ""}</div>
       </div>
     </a>`).join("");
   $("#out").scrollIntoView({ behavior: "smooth", block: "start" });
