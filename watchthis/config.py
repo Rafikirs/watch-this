@@ -29,6 +29,7 @@ EMB_META = MODEL_DIR / "embedder.pkl"
 ALS_PATH = MODEL_DIR / "als.npz"
 GRAPH_PATH = MODEL_DIR / "graph.npz"
 GRAPH_META = MODEL_DIR / "graph_entities.pkl"
+KEYWORDS_PATH = MODEL_DIR / "keywords.pkl"        # source K (mots-clés)
 RANKER_PATH = MODEL_DIR / "ranker.txt"            # LightGBM
 RANKER_FALLBACK_PATH = MODEL_DIR / "ranker.pkl"   # repli scikit-learn
 METRICS_PATH = MODEL_DIR / "metrics.json"
