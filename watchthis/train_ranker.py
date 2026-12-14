@@ -31,6 +31,10 @@ from .query import parse
 from .recommender import FEATURES, Recommender
 from .text import GENRE_LABELS
 
+NEGATABLE = ["action", "animation", "aventure", "comedie", "crime", "documentaire", "drame", "fantastique",
+             "horreur", "musical", "mystere", "romance", "sf", "thriller", "western"]
+B_COLS = ["b_score", "b_z", "b_rank"]
+
 SOFT_WORD = {
     "comedie": "drôle", "horreur": "flippant", "thriller": "haletant", "sf": "futuriste",
     "romance": "romantique", "drame": "émouvant", "aventure": "épique", "fantastique": "magique",
@@ -52,12 +56,20 @@ def _describe_theme(rec: Recommender, theme: list[int], rng) -> str:
             else:
                 words.append(GENRE_LABELS[gname].lower())
     if top_kw:
-        words += list(rng.permutation(top_kw))[: rng.integers(1, 4)]
+        for k in list(rng.permutation(top_kw))[: rng.integers(1, 4)]:
+            # Personne n'écrit les mots-clés TMDB tels quels : on prend souvent un voisin
+            # (« haunted house » → « spooky house »), pour ne pas surestimer la source K.
+            near = rec.keywords.neighbours(k) if rec.keywords is not None and rng.random() < 0.6 else []
+            words.append(near[rng.integers(len(near))] if near else k)
     desc = "un film " + ", ".join(words) if words else ""
     rt = cat.runtime.to_numpy()[theme]
     rt = rt[np.isfinite(rt)]
     if len(rt) and rng.random() < 0.25:
         desc += f", moins de {int(np.ceil(np.percentile(rt, 80) / 10) * 10)} minutes"
+    if rng.random() < 0.2:  # une exclusion, comme « pas de comédie »
+        absent = sorted(set(NEGATABLE) - {x for i in theme for x in cat.genres[i]})
+        if absent:
+            desc += f", pas de {GENRE_LABELS[absent[rng.integers(len(absent))]].lower()}"
     yrs = cat.year.to_numpy()[theme]
     yrs = yrs[np.isfinite(yrs)]
     if len(yrs) and rng.random() < 0.2:
@@ -104,7 +116,12 @@ def simulate(rec: Recommender, ratings: pd.DataFrame, users: np.ndarray, n_queri
             continue
         c = parse(desc)
         # 25 % des requêtes sans ALS : imite les films saisis via TMDB, inconnus de MovieLens
-        cand = rec.candidates(c, [int(s) for s in seeds], rec.encode_query(c), use_collab=rng.random() > 0.25)
+        # Films récents (ajoutés depuis TMDB) : l'ALS ne les connaît pas. Dans 25 % des
+        # requêtes, un tiers des films est rendu inconnu de B, bons comme mauvais, pour que
+        # le classeur n'apprenne pas qu'« absent de B » veut dire « mauvais film ».
+        hide_b = rng.random(len(rec.cat)) < 0.33 if rng.random() < 0.25 else None
+        cand = rec.candidates(c, [int(s) for s in seeds], rec.encode_query(c), use_collab=rng.random() > 0.25,
+                              hide_b=hide_b)
         if not len(cand.idx):
             continue
         label = np.isin(cand.idx, theme).astype(float)

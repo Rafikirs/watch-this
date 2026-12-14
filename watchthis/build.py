@@ -17,7 +17,7 @@ import scipy.sparse as sp
 
 from . import config
 
-STEPS = ["catalog", "embed", "als", "graph", "ranker"]
+STEPS = ["catalog", "embed", "keywords", "als", "graph", "ranker"]
 
 
 def step_catalog(args) -> None:
@@ -86,6 +86,16 @@ def step_als(args) -> None:
     print(f"ALS sur {train_r.user_id.nunique()} utilisateurs ({len(held)} mis de côté pour LightGBM) …")
     Y = train(train_r, len(cat), index, factors=factors)
     np.savez(config.ALS_PATH, item_factors=Y, heldout_users=held)
+
+
+def step_keywords(args) -> None:
+    from .embed import load_embedder
+    from .sources.keywords import build, save
+
+    cat = pd.read_pickle(config.CATALOG_PATH)
+    state = build(cat, load_embedder())
+    save(state, config.KEYWORDS_PATH)
+    print(f"Mots-clés : {len(state['vocab'])} encodés, {state['M'].nnz} liens films ↔ mots-clés.")
 
 
 def step_graph(args) -> None:

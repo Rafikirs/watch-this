@@ -14,18 +14,21 @@ from .query import Constraints, parse
 from .sources import semantic
 from .sources.collaborative import Collaborative
 from .sources.graph import Graph
+from .sources.keywords import Keywords
 
 K_PER_SOURCE = 150      # candidats retenus par source
 K_POPULAR = 40          # filet de sécurité : films bien notés qui passent les filtres…
 P_SCOPE = 2 * K_PER_SOURCE  # … pris parmi les films déjà proches de la demande (rang < P_SCOPE dans A, B ou C)
 N_CANDIDATES = 300      # après fusion
 RRF_K = 60
+SOURCES = ("A", "B", "C", "K")
+MIN_HINTED = 50         # films minimum dans les genres évoqués pour s'y restreindre
 KNOWN_QUANTILE = 0.90   # « connu » = parmi les 10 % de films les plus notés du catalogue
 MIN_DISCOVERIES = 0.3   # au moins 30 % de films peu connus dans les résultats…
 MIN_KNOWN = 0.5         # … et au moins 50 % de films connus, s'il y a de quoi
 
 FEATURES = [
-    "a_score", "a_rank", "b_score", "b_z", "b_rank", "c_score", "c_rank",
+    "a_score", "a_rank", "b_score", "b_z", "b_rank", "c_score", "c_rank", "k_score", "k_rank",
     "rrf", "n_sources", "desc_sim", "seed_sim_max", "seed_sim_mean",
     "genre_match", "avoid_match", "seed_genre_jacc", "same_director", "shared_cast",
     "same_collection", "log_n_ratings", "bayes_rating", "year", "runtime",
@@ -54,12 +57,13 @@ def _ranks(scores: np.ndarray | None, mask: np.ndarray) -> np.ndarray | None:
 
 class Recommender:
     def __init__(self, cat: pd.DataFrame, emb: np.ndarray, embedder, collab: Collaborative | None,
-                 graph: Graph | None, ranker=None):
+                 graph: Graph | None, ranker=None, keywords: Keywords | None = None):
         self.cat = cat.reset_index(drop=True)
         self.emb = emb
         self.embedder = embedder
         self.collab = collab
         self.graph = graph
+        self.keywords = keywords
         self.ranker = ranker
         self.ranker_name = ("rrf" if ranker is None else "lightgbm" if hasattr(ranker, "feature_importance")
                             else "numpy" if type(ranker).__name__ == "LinearRanker" else "sklearn")
@@ -117,6 +121,8 @@ class Recommender:
             self.emb = np.vstack([self.emb, vec.astype(self.emb.dtype)])
             if self.collab is not None:
                 self.collab.add_unknown()
+            if self.keywords is not None:
+                self.keywords.add_unknown()
             if self.graph is not None:
                 self.graph.add_film(entity_weights(row["directors"], row["writers"], row["cast"],
                                                    row["keywords"], [], row["collection"]))
@@ -138,14 +144,23 @@ class Recommender:
                 graph = Graph(sp.load_npz(config.GRAPH_PATH), list(meta.name), meta.idf.to_numpy())
             else:  # ancien format (noms seuls)
                 graph = Graph(sp.load_npz(config.GRAPH_PATH), list(meta) if meta is not None else None)
-        return cls(cat, emb, load_embedder(), collab, graph, _load_ranker())
+        embedder = load_embedder()
+        kw = Keywords.load(config.KEYWORDS_PATH, embedder) if config.KEYWORDS_PATH.exists() else None
+        return cls(cat, emb, embedder, collab, graph, _load_ranker(), kw)
 
     # ------------------------------------------------------------------ candidats
     def candidates(self, c: Constraints, seeds: list[int], q_text_vec: np.ndarray | None,
-                   seed_weights: list[float] | None = None, use_collab: bool = True) -> Candidates:
+                   seed_weights: list[float] | None = None, use_collab: bool = True,
+                   hide_b: np.ndarray | None = None) -> Candidates:
         n = len(self.cat)
         mask = c.mask(self.cat) & ~self._seed_only
         mask[seeds] = False
+        if c.hints and not c.include:
+            # « flippant », « drôle », « émouvant »… : on reste dans les genres évoqués
+            # tant qu'il y a de quoi choisir (sinon Babe sortait pour « maison hantée »).
+            hinted = mask & np.array([bool(g & c.hints) for g in self._genres])
+            if hinted.sum() >= MIN_HINTED:
+                mask = hinted
         if seed_weights is None:
             if q_text_vec is not None and seeds:
                 # les films saisis les plus proches de la demande pèsent davantage
@@ -156,14 +171,21 @@ class Recommender:
         qv = semantic.query_vector(self.emb, q_text_vec, seeds)
         sa = semantic.scores(self.emb, qv)
         sb = self.collab.scores(self.collab.user_vector(seeds, seed_weights)) if self.collab and seeds and use_collab else None
+        if sb is not None and hide_b is not None:  # simulation : films inconnus de l'ALS
+            sb = np.where(hide_b, -np.inf, sb)
         sc = self.graph.scores(seeds, seed_weights) if self.graph is not None and seeds else None
         if sc is not None and not np.any(sc[mask] > 0):
             sc = None
+        sk = self.keywords.scores(c.semantic_text) if self.keywords is not None and c.semantic_text else None
+        if sk is not None and not np.any(sk[mask] > 0):
+            sk = None
         sp_ = self._quality
 
-        ranks = {"A": _ranks(sa, mask), "B": _ranks(sb, mask), "C": _ranks(sc, mask)}
+        ranks = {"A": _ranks(sa, mask), "B": _ranks(sb, mask), "C": _ranks(sc, mask), "K": _ranks(sk, mask)}
         if sc is not None:  # un film non atteint par le graphe n'en est pas candidat
             ranks["C"][~(sc > 0)] = np.inf
+        if sk is not None:  # idem pour un film sans aucun mot-clé reconnu
+            ranks["K"][~(sk > 0)] = np.inf
         # Filet « films bien notés » : seulement parmi les films déjà un peu pertinents.
         # Sans cette borne, les classiques les plus notés (Pulp Fiction, Le Parrain…)
         # entraient dans chaque liste, quel que soit le film saisi, et le classeur,
@@ -173,8 +195,8 @@ class Recommender:
             if r is not None:
                 near |= r < P_SCOPE
         ranks["P"] = _ranks(sp_, mask & near) if near.any() else _ranks(sp_, mask)
-        limits = {"A": K_PER_SOURCE, "B": K_PER_SOURCE, "C": K_PER_SOURCE, "P": K_POPULAR}
-        weights = {"A": 1.0, "B": 1.0, "C": 1.0, "P": 0.3}
+        limits = {"A": K_PER_SOURCE, "B": K_PER_SOURCE, "C": K_PER_SOURCE, "K": K_PER_SOURCE, "P": K_POPULAR}
+        weights = {"A": 1.0, "B": 1.0, "C": 1.0, "K": 1.0, "P": 0.3}
         rrf = np.zeros(n)
         pool = np.zeros(n, dtype=bool)
         for k, r in ranks.items():
@@ -187,11 +209,11 @@ class Recommender:
         idx = idx[np.argsort(-rrf[idx], kind="stable")][:N_CANDIDATES]
 
         in_source = {k: (ranks[k][idx] < limits[k]) if ranks[k] is not None else np.zeros(len(idx), bool)
-                     for k in ("A", "B", "C")}
-        X = self._features(idx, c, seeds, q_text_vec, sa, sb, sc, ranks, rrf, in_source)
+                     for k in SOURCES}
+        X = self._features(idx, c, seeds, q_text_vec, sa, sb, sc, sk, ranks, rrf, in_source)
         return Candidates(idx, X, in_source)
 
-    def _features(self, idx, c, seeds, q_text_vec, sa, sb, sc, ranks, rrf, in_source) -> pd.DataFrame:
+    def _features(self, idx, c, seeds, q_text_vec, sa, sb, sc, sk, ranks, rrf, in_source) -> pd.DataFrame:
         nan = np.full(len(idx), np.nan)
         f: dict[str, np.ndarray] = {}
         f["a_score"] = sa[idx] if sa is not None else nan
@@ -209,7 +231,12 @@ class Recommender:
             f["c_rank"] = np.log1p(ranks["C"][idx])
         else:
             f["c_score"] = f["c_rank"] = nan
-        for k in ("a_rank", "b_rank", "c_rank"):
+        if sk is not None:
+            f["k_score"] = sk[idx] / max(sk.max(), 1e-12)
+            f["k_rank"] = np.log1p(ranks["K"][idx])
+        else:
+            f["k_score"] = f["k_rank"] = nan
+        for k in ("a_rank", "b_rank", "c_rank", "k_rank"):
             f[k] = np.where(np.isfinite(f[k]), f[k], 12.0)
         f["rrf"] = rrf[idx]
         f["n_sources"] = sum(v.astype(float) for v in in_source.values())
@@ -270,7 +297,7 @@ class Recommender:
             results.append({
                 **self.movie_card(i),
                 "score": float(s[j]),
-                "sources": [k for k in ("A", "B", "C") if cand.in_source[k][j]],
+                "sources": [k for k in SOURCES if cand.in_source[k][j]],
                 "discovery": not bool(self.known[i]),
             })
         return {

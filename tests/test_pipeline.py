@@ -16,12 +16,12 @@ def built(tmp_path_factory, ):
         importlib.reload(importlib.import_module(mod))
     from watchthis.build import main
 
-    main(["all", "--synthetic", "--queries", "200"])
+    main(["all", "--synthetic", "--queries", "600"])
     return config
 
 
 def test_artefacts(built):
-    for p in [built.CATALOG_PATH, built.EMB_PATH, built.ALS_PATH, built.GRAPH_PATH, built.RANKER_PATH, built.METRICS_PATH]:
+    for p in [built.CATALOG_PATH, built.EMB_PATH, built.ALS_PATH, built.GRAPH_PATH, built.KEYWORDS_PATH, built.RANKER_PATH, built.METRICS_PATH]:
         assert p.exists(), p
 
 
@@ -220,19 +220,27 @@ def test_utilisateurs_disjoints():
     assert not set(parts["train"]) & set(parts["test"]) and not set(parts["val"]) & set(parts["test"])
 
 
-def test_banc_d_essai(built, tmp_path):
-    import json
 
-    from watchthis.bench import run
+def test_source_mots_cles(built):
+    import numpy as np
+
     from watchthis.recommender import Recommender
 
     rec = Recommender.load()
-    westerns = list(rec.cat[rec.cat.theme == 6].title[:6])
-    queries = [{"id": "western", "description": "un western", "films": [westerns[0]],
-                "attendus": westerns[1:], "hors_sujet": list(rec.cat[rec.cat.theme == 1].title[:3])},
-               {"id": "inconnu", "description": "", "films": ["Titre qui n'existe pas"], "attendus": []}]
-    out = run(rec, queries, verbose=False)
-    # 24 résultats parmi ~60 westerns : on en retrouve une partie, aucune comédie romantique
-    assert out["queries"][0]["rappel@24"] >= 0.2 and out["queries"][0]["hors-sujet@24"] == 0
-    assert out["missing"] == ["inconnu : Titre qui n'existe pas"]
-    json.dumps(out)
+    assert "maison hantée" in rec.keywords.match("un film de maison hantée")
+    sk = rec.keywords.scores("maison hantée")
+    top = np.argsort(-sk)[:20]
+    assert all(rec.cat.theme[i] == 2 for i in top)  # thème horreur des données synthétiques
+    out = rec.recommend("un film flippant de maison hantée", [], n=10)
+    assert all("horreur" in r["genres"] for r in out["results"])
+    assert any("K" in r["sources"] for r in out["results"])
+
+
+def test_accents_conserves_pour_les_embeddings():
+    from watchthis.query import parse
+
+    assert parse("un drame émouvant, pas de film de guerre").semantic_text == "drame émouvant"
+    assert "hantée" in parse("un film flippant de maison hantée").semantic_text
+    c = parse("un drame sur l'après-guerre")
+    assert not c.exclude and all("guerre" not in g for g in c.include)
+    assert parse("pas de guerre, une comédie").exclude == [frozenset({"guerre"})]

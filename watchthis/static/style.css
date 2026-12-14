@@ -1,7 +1,7 @@
 :root {
   --bg: #0f1115; --panel: #181b22; --panel-2: #20242d; --line: #2c313c;
   --text: #e9ebef; --muted: #9aa1ad; --accent: #f5b942; --accent-ink: #1a1405;
-  --a: #6cb6ff; --b: #b78cff; --c: #5fd39a; --radius: 12px;
+  --a: #6cb6ff; --b: #b78cff; --c: #5fd39a; --k: #f0a35e; --radius: 12px;
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text);
@@ -63,7 +63,7 @@ button#go:disabled { opacity: .6; cursor: progress; }
 .card .ov { color: var(--muted); font-size: 12.5px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .badges { display: flex; gap: 4px; margin-top: 2px; }
 .badge { font-size: 11px; font-weight: 700; border-radius: 4px; padding: 0 5px; color: #0f1115; }
-.badge.A { background: var(--a); } .badge.B { background: var(--b); } .badge.C { background: var(--c); }
+.badge.A { background: var(--a); } .badge.B { background: var(--b); } .badge.C { background: var(--c); } .badge.K { background: var(--k); }
 .badge.disc { background: transparent; color: var(--muted, #9aa3b2); border: 1px solid currentColor; font-weight: 600; }
 .empty-msg { color: var(--muted); }
 

@@ -10,7 +10,8 @@ const GENRES = { action: "Action", aventure: "Aventure", animation: "Animation",
   musical: "Musical", mystere: "Mystère", romance: "Romance", sf: "SF", thriller: "Thriller",
   guerre: "Guerre", western: "Western" };
 const SOURCES = { A: "A · proche de ta description", B: "B · aimé par des gens aux goûts proches",
-  C: "C · liens avec tes films (réalisateur, acteurs, mots-clés)" };
+  C: "C · liens avec tes films (réalisateur, acteurs, mots-clés)",
+  K: "K · mots-clés qui correspondent à ta description" };
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const thumb = (f, cls = "") => f.poster

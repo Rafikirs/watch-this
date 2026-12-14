@@ -29,7 +29,7 @@ Options utiles :
 | `build all --min-ratings 20` | catalogue plus large |
 | `build all --tmdb-extra 5000` | nombre de films TMDB récents ajoutés au catalogue (défaut 3000, `0` pour aucun) |
 | `build all --synthetic` | données inventées, pour essayer le site sans réseau |
-| `build ranker` | ne refaire qu'une étape (`catalog`, `embed`, `als`, `graph`, `ranker`) |
+| `build ranker` | ne refaire qu'une étape (`catalog`, `embed`, `keywords`, `als`, `graph`, `ranker`) |
 
 La clé TMDB est lue dans le fichier `.env` à la racine du projet (ou dans la
 variable d'environnement `TMDB_API_KEY`, qui est prioritaire). Ne la mets jamais
@@ -59,9 +59,9 @@ description ──► analyse par règles ──► filtres stricts (durée, ép
                                    └─► texte d'intention ─┐
 films saisis ─────────────────────────────────────────────┤
                                                           ▼
-          A. embeddings      B. ALS collaboratif     C. graphe (PageRank perso.)
-             (~150 films)       (~150 films)            (~150 films)
-                         \          |          /
+   A. embeddings   K. mots-clés   B. ALS collaboratif   C. graphe (PageRank perso.)
+    (~150 films)   (~150 films)     (~150 films)          (~150 films)
+                \          \            |              /
                           fusion RRF (~300 candidats)
                                     │
                            LightGBM (lambdarank)
@@ -76,8 +76,16 @@ films saisis ──────────────────────�
   époque (« années 80 », « récent », « avant 1990 », « entre 1995 et 2005 »), langue
   (« coréen », « pas américain »), genres demandés et genres exclus avec gestion
   des négations (« pas de », « sans », « ni »), et mots d'ambiance (« drôle »,
-  « flippant », « haletant ») qui deviennent des indices doux. Les filtres compris
-  sont affichés au-dessus des résultats.
+  « flippant », « haletant ») qui deviennent des indices : tant qu'au moins 50 films
+  conviennent, on reste dans les genres qu'ils évoquent. Les filtres compris sont
+  affichés au-dessus des résultats. Le texte envoyé aux embeddings garde les accents
+  de la saisie (« hantée », pas « hantee »).
+- **Source K, mots-clés** — `sources/keywords.py`. Les ~17 000 mots-clés TMDB et
+  tags MovieLens sont encodés une fois par le même modèle ; les expressions de la
+  description sont rapprochées des mots-clés qui veulent dire la même chose, même
+  en anglais (« maison hantée » ≈ « haunted house »), puis chaque film est noté
+  par ses mots-clés reconnus, pondérés par leur rareté. Bien plus précis que les
+  embeddings de synopsis pour une description courte.
 - **Source A, embeddings sémantiques** — `sources/semantic.py`. Modèle multilingue
   open source `paraphrase-multilingual-MiniLM-L12-v2` exécuté en local via
   `fastembed` (ONNX, ni PyTorch ni GPU). Chaque film est encodé à partir de son
@@ -118,25 +126,15 @@ films saisis ──────────────────────�
 
 ## Mesurer la qualité
 
-Deux mesures complémentaires, à relancer après chaque modification :
+Le build écrit dans `data/model/metrics.json` les scores sur des requêtes simulées de
+test : nDCG@10 et précision@10 avec intervalle de confiance à 95 %, nDCG@10 sur les
+seuls films peu connus, part de découvertes dans le top 10 et rappel des candidats
+(part des bonnes réponses présentes parmi les 300 candidats, le plafond du système),
+comparés à deux repères, « aléatoire » et « popularité seule ». Ces requêtes
+récompensent ce qu'un utilisateur MovieLens a vu, donc la popularité : un score
+plus haut n'est pas forcément un site plus utile.
 
-1. **Requêtes simulées** (`build ranker`, écrites dans `data/model/metrics.json`) :
-   nDCG@10 et précision@10 avec intervalle de confiance à 95 %, nDCG@10 sur les seuls
-   films peu connus, part de découvertes dans le top 10, rappel des candidats (part
-   des bonnes réponses présentes parmi les 300 candidats : le plafond du système),
-   comparés à deux repères, « aléatoire » et « popularité seule ». Attention : ces
-   requêtes récompensent ce qu'un utilisateur MovieLens a vu, donc la popularité.
-2. **Banc d'essai humain** (`python -m watchthis.bench`) : les requêtes de
-   `bench/requetes.json`, écrites à la main, avec pour chacune les films attendus et
-   les films hors sujet. C'est la mesure qui compte. Complète et corrige ce fichier
-   avec tes propres requêtes et tes propres attentes.
-
-   ```bash
-   python -m watchthis.bench --save bench/resultats/avant.json   # avant une modification
-   python -m watchthis.bench --compare bench/resultats/avant.json # après
-   ```
-
-Les petites pastilles A / B / C sur chaque résultat indiquent quelles sources l'ont
+Les petites pastilles A / B / C / K sur chaque résultat indiquent quelles sources l'ont
 proposé, la pastille « découverte » signale un film moins connu.
 
 ## Structure
@@ -148,7 +146,6 @@ watchthis/
   query.py            # analyse de la description
   recommender.py      # candidats, variables, classement
   train_ranker.py     # requêtes simulées + LightGBM + évaluation
-  bench.py            # banc d'essai humain (bench/requetes.json)
   embed.py search.py text.py synthetic.py
   data/movielens.py data/tmdb.py
   sources/semantic.py sources/collaborative.py sources/graph.py
