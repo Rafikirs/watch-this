@@ -22,6 +22,10 @@ P_SCOPE = 2 * K_PER_SOURCE  # … pris parmi les films déjà proches de la dema
 N_CANDIDATES = 300      # après fusion
 RRF_K = 60
 SOURCES = ("A", "B", "C", "K")
+ERA_WEIGHT = 3.0        # pénalité d'époque par rapport aux films saisis (voir _seed_profile)
+ERA_FREE_YEARS = 10
+ERA_FULL_YEARS = 20
+GENRE_WEIGHT = 1.5      # pénalité pour un film sans genre commun avec les films saisis
 MIN_HINTED = 50         # films minimum dans les genres évoqués pour s'y restreindre
 KNOWN_QUANTILE = 0.90   # « connu » = parmi les 10 % de films les plus notés du catalogue
 MIN_DISCOVERIES = 0.3   # au moins 30 % de films peu connus dans les résultats…
@@ -164,6 +168,13 @@ class Recommender:
             hinted = mask & np.array([bool(g & c.hints) for g in self._genres])
             if hinted.sum() >= MIN_HINTED:
                 mask = hinted
+        elif seeds and not c.include:
+            # Films saisis seuls : au moins un genre en commun avec eux (une comédie
+            # romantique ne doit pas ramener The Conjuring par un acteur partagé).
+            sg = set().union(*(self._genres[i] for i in seeds))
+            shared = mask & np.array([bool(g & sg) for g in self._genres])
+            if sg and shared.sum() >= MIN_HINTED:
+                mask = shared
         if seed_weights is None:
             if q_text_vec is not None and seeds:
                 # les films saisis les plus proches de la demande pèsent davantage
@@ -302,6 +313,8 @@ class Recommender:
         q = self.encode_query(c)
         cand = self.candidates(c, seeds, q)
         s = self.score(cand)
+        if seeds and c.year_min is None and c.year_max is None:
+            s = self._seed_profile(s, cand)
         if self.reranker is not None and description.strip() and len(cand.idx) > 1:
             s = self._rerank(description.strip(), cand, s)
         ranked = np.argsort(-s, kind="stable")
@@ -323,6 +336,21 @@ class Recommender:
             "reranker": getattr(self.reranker, "model_name", None),
             "results": results,
         }
+
+    def _seed_profile(self, s: np.ndarray, cand: Candidates) -> np.ndarray:
+        """Rapproche les résultats de l'époque et des genres des films saisis.
+
+        Le classeur apprend sur MovieLens, dont les notes s'arrêtent en 2023 : il n'a
+        jamais vu de film saisi récent et proposait des films des années 1930 à 1990
+        pour une comédie romantique de 2026. On retire donc au score (centré-réduit)
+        jusqu'à ERA_WEIGHT pour un écart d'époque de plus de 10 ans (pénalité pleine
+        à 30 ans), et jusqu'à GENRE_WEIGHT pour un film sans genre commun.
+        """
+        z = (s - s.mean()) / (s.std() + 1e-9)
+        gap = cand.X["seed_year_gap"].to_numpy(dtype=float)
+        era = np.clip((np.nan_to_num(gap, nan=0.0) - ERA_FREE_YEARS) / ERA_FULL_YEARS, 0, 1)
+        jacc = np.nan_to_num(cand.X["seed_genre_jacc"].to_numpy(dtype=float), nan=1.0)
+        return z - ERA_WEIGHT * era - GENRE_WEIGHT * (1 - jacc)
 
     def _rerank(self, description: str, cand: Candidates, s: np.ndarray) -> np.ndarray:
         from . import rerank

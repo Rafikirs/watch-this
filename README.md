@@ -121,6 +121,10 @@ films saisis ──────────────────────�
   davantage qu'un classique (option `--debias`, de 0 à 1), sinon le classeur
   n'apprend que la popularité. Les utilisateurs mis de côté sont répartis en trois
   groupes disjoints : entraînement, validation (arrêt anticipé), test (scores publiés).
+- **Profil des films saisis** — `recommender._seed_profile`. Le classeur n'a jamais
+  vu de film saisi récent (MovieLens s'arrête en 2023) : on pénalise les films dont
+  l'époque est à plus de 10 ans de celle des films saisis, et ceux sans genre commun
+  avec eux (`ERA_WEIGHT`, `GENRE_WEIGHT`). Ignoré si la description fixe une époque.
 - **Reclasseur croisé** — `rerank.py`. Un modèle local (ONNX via `fastembed`,
   téléchargé au premier lancement) lit la description et la fiche de chacun des
   30 premiers films ensemble et note leur adéquation ; ce score est combiné à
