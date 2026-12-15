@@ -22,6 +22,10 @@ P_SCOPE = 2 * K_PER_SOURCE  # … pris parmi les films déjà proches de la dema
 N_CANDIDATES = 300      # après fusion
 RRF_K = 60
 SOURCES = ("A", "B", "C", "K")
+ERA_WEIGHT = 3.0        # pénalité d'époque par rapport aux films saisis (voir _seed_profile)
+ERA_FREE_YEARS = 10
+ERA_FULL_YEARS = 20
+GENRE_WEIGHT = 1.5      # pénalité pour un film sans genre commun avec les films saisis
 MIN_HINTED = 50         # films minimum dans les genres évoqués pour s'y restreindre
 KNOWN_QUANTILE = 0.90   # « connu » = parmi les 10 % de films les plus notés du catalogue
 MIN_DISCOVERIES = 0.3   # au moins 30 % de films peu connus dans les résultats…
@@ -32,7 +36,7 @@ FEATURES = [
     "rrf", "n_sources", "desc_sim", "seed_sim_max", "seed_sim_mean",
     "genre_match", "avoid_match", "seed_genre_jacc", "same_director", "shared_cast",
     "same_collection", "log_n_ratings", "bayes_rating", "year", "runtime",
-    "n_seeds", "has_desc",
+    "n_seeds", "has_desc", "seed_year_gap",
 ]
 
 
@@ -164,6 +168,13 @@ class Recommender:
             hinted = mask & np.array([bool(g & c.hints) for g in self._genres])
             if hinted.sum() >= MIN_HINTED:
                 mask = hinted
+        elif seeds and not c.include:
+            # Films saisis seuls : au moins un genre en commun avec eux (une comédie
+            # romantique ne doit pas ramener The Conjuring par un acteur partagé).
+            sg = set().union(*(self._genres[i] for i in seeds))
+            shared = mask & np.array([bool(g & sg) for g in self._genres])
+            if sg and shared.sum() >= MIN_HINTED:
+                mask = shared
         if seed_weights is None:
             if q_text_vec is not None and seeds:
                 # les films saisis les plus proches de la demande pèsent davantage
@@ -193,11 +204,16 @@ class Recommender:
         # Sans cette borne, les classiques les plus notés (Pulp Fiction, Le Parrain…)
         # entraient dans chaque liste, quel que soit le film saisi, et le classeur,
         # très sensible à la popularité, les mettait en tête.
+        # Avec des films saisis, aucun filet : chaque candidat doit venir d'une source.
+        # Sinon, un film seul sans ALS (film récent) ramenait Là-haut ou Rain Man.
         near = np.zeros(n, dtype=bool)
         for r in ranks.values():
             if r is not None:
                 near |= r < P_SCOPE
-        ranks["P"] = _ranks(sp_, mask & near) if near.any() else _ranks(sp_, mask)
+        if seeds:
+            ranks["P"] = None
+        else:
+            ranks["P"] = _ranks(sp_, mask & near) if near.any() else _ranks(sp_, mask)
         limits = {"A": K_PER_SOURCE, "B": K_PER_SOURCE, "C": K_PER_SOURCE, "K": K_PER_SOURCE, "P": K_POPULAR}
         weights = {"A": 1.0, "B": 1.0, "C": 1.0, "K": 1.0, "P": 0.3}
         rrf = np.zeros(n)
@@ -256,8 +272,13 @@ class Recommender:
             f["same_director"] = np.array([float(bool(self._directors[i] & sd_)) for i in idx])
             f["shared_cast"] = np.array([float(len(self._cast[i] & scast)) for i in idx])
             f["same_collection"] = np.array([float(self._coll[i] in scoll) for i in idx])
+            # écart d'époque avec les films saisis : qui saisit un film de 2026 veut rarement du 1957
+            sy = self._year[seeds]
+            sy = sy[np.isfinite(sy)]
+            f["seed_year_gap"] = np.abs(self._year[idx] - np.median(sy)) if len(sy) else nan
         else:
-            for k in ("seed_sim_max", "seed_sim_mean", "seed_genre_jacc", "same_director", "shared_cast", "same_collection"):
+            for k in ("seed_sim_max", "seed_sim_mean", "seed_genre_jacc", "same_director", "shared_cast", "same_collection",
+                      "seed_year_gap"):
                 f[k] = nan
         wanted, avoid = c.wanted_genres, c.avoid_hints
         f["genre_match"] = (np.array([len(self._genres[i] & wanted) / len(wanted) for i in idx]) if wanted else nan)
@@ -292,6 +313,8 @@ class Recommender:
         q = self.encode_query(c)
         cand = self.candidates(c, seeds, q)
         s = self.score(cand)
+        if seeds and c.year_min is None and c.year_max is None:
+            s = self._seed_profile(s, cand)
         if self.reranker is not None and description.strip() and len(cand.idx) > 1:
             s = self._rerank(description.strip(), cand, s)
         ranked = np.argsort(-s, kind="stable")
@@ -313,6 +336,21 @@ class Recommender:
             "reranker": getattr(self.reranker, "model_name", None),
             "results": results,
         }
+
+    def _seed_profile(self, s: np.ndarray, cand: Candidates) -> np.ndarray:
+        """Rapproche les résultats de l'époque et des genres des films saisis.
+
+        Le classeur apprend sur MovieLens, dont les notes s'arrêtent en 2023 : il n'a
+        jamais vu de film saisi récent et proposait des films des années 1930 à 1990
+        pour une comédie romantique de 2026. On retire donc au score (centré-réduit)
+        jusqu'à ERA_WEIGHT pour un écart d'époque de plus de 10 ans (pénalité pleine
+        à 30 ans), et jusqu'à GENRE_WEIGHT pour un film sans genre commun.
+        """
+        z = (s - s.mean()) / (s.std() + 1e-9)
+        gap = cand.X["seed_year_gap"].to_numpy(dtype=float)
+        era = np.clip((np.nan_to_num(gap, nan=0.0) - ERA_FREE_YEARS) / ERA_FULL_YEARS, 0, 1)
+        jacc = np.nan_to_num(cand.X["seed_genre_jacc"].to_numpy(dtype=float), nan=1.0)
+        return z - ERA_WEIGHT * era - GENRE_WEIGHT * (1 - jacc)
 
     def _rerank(self, description: str, cand: Candidates, s: np.ndarray) -> np.ndarray:
         from . import rerank
@@ -345,7 +383,7 @@ class Recommender:
 
 
 def mix_known(ranked: np.ndarray, known: np.ndarray, n: int,
-              min_discoveries: float = MIN_DISCOVERIES, min_known: float = MIN_KNOWN,
+              min_discoveries: float | None = None, min_known: float | None = None,
               reach: int | None = None) -> np.ndarray:
     """Mélange films connus et découvertes dans les `n` premiers résultats.
 
@@ -355,6 +393,8 @@ def mix_known(ranked: np.ndarray, known: np.ndarray, n: int,
     film de cette famille. Les découvertes ne sont cherchées que parmi les
     3 × n premiers (au moins 50) pour ne pas remonter un film peu pertinent.
     """
+    min_discoveries = MIN_DISCOVERIES if min_discoveries is None else min_discoveries
+    min_known = MIN_KNOWN if min_known is None else min_known
     ranked, known = np.asarray(ranked), np.asarray(known, dtype=bool)
     reach = len(ranked) if reach is None else reach
     pools = {True: [int(j) for j, k in zip(ranked, known) if k],
@@ -416,5 +456,5 @@ def _load_ranker():
 
 def load_metrics() -> dict:
     if config.METRICS_PATH.exists():
-        return json.loads(config.METRICS_PATH.read_text())
+        return json.loads(config.METRICS_PATH.read_text(encoding="utf-8"))
     return {}
