@@ -49,8 +49,6 @@ button#go:disabled { opacity: .6; cursor: progress; }
 .warning { margin: 0; color: var(--accent); font-size: 14px; }
 
 #out { margin-top: 36px; }
-.filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; color: var(--muted); font-size: 14px; align-items: center; }
-.chip { background: var(--panel-2); border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; color: var(--text); }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 20px; }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden;
   display: flex; flex-direction: column; text-decoration: none; color: inherit; transition: transform .12s, border-color .12s; }
@@ -63,7 +61,7 @@ button#go:disabled { opacity: .6; cursor: progress; }
 .card .ov { color: var(--muted); font-size: 12.5px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .badges { display: flex; gap: 4px; margin-top: 2px; }
 .badge { font-size: 11px; font-weight: 700; border-radius: 4px; padding: 0 5px; color: #0f1115; }
-.badge.A { background: var(--a); } .badge.B { background: var(--b); } .badge.C { background: var(--c); } .badge.K { background: var(--k); }
+.because { font-size: 12px; color: var(--muted, #9aa3b2); margin-top: 2px; }
 .badge.disc { background: transparent; color: var(--muted, #9aa3b2); border: 1px solid currentColor; font-weight: 600; }
 .empty-msg { color: var(--muted); }
 

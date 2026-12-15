@@ -11,7 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import config
-from .recommender import Recommender, load_metrics
+from .recommender import Recommender
 from .data import tmdb
 from .search import TitleIndex
 
@@ -22,17 +22,16 @@ app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 @lru_cache(maxsize=1)
 def engine() -> tuple[Recommender, TitleIndex]:
-    if not config.CATALOG_PATH.exists():
+    if not config.CATALOG_PATH.exists() or not config.STYLE_PATH.exists():
         raise HTTPException(503, "Modèles absents : lance d'abord `python -m watchthis.build all`.")
     rec = Recommender.load()
     return rec, TitleIndex(rec.cat)
 
 
 class RecoRequest(BaseModel):
-    description: str = Field("", max_length=1000)
     movie_ids: list[int] = Field(default_factory=list, max_length=30)
     tmdb_ids: list[int] = Field(default_factory=list, max_length=30)  # films hors catalogue
-    n: int = Field(20, ge=1, le=60)
+    n: int = Field(24, ge=1, le=60)
 
 
 @app.get("/")
@@ -48,9 +47,8 @@ def status():
         "year_max": int(rec.cat.year[~rec._seed_only].max()) if rec.cat.year.notna().any() else None,
         "tmdb_search": bool(tmdb.api_key()),
         "enriched": rec.enriched,
-        "sources": {"A": True, "B": rec.collab is not None, "C": rec.graph is not None},
-        "ranker": rec.ranker_name,
-        "metrics": load_metrics().get("metrics", {}),
+        "collaborative": rec.collab is not None,
+        "style_measured": int(rec.style.measured.sum()),
     }
 
 
@@ -89,9 +87,9 @@ def search(q: str, limit: int = 8):
 @app.post("/api/recommend")
 def recommend(req: RecoRequest):
     rec, _ = engine()
-    if not req.description.strip() and not req.movie_ids and not req.tmdb_ids:
-        raise HTTPException(400, "Décris ce que tu cherches ou saisis au moins un film.")
-    return rec.recommend(req.description, req.movie_ids, req.n, tmdb_ids=req.tmdb_ids)
+    if not req.movie_ids and not req.tmdb_ids:
+        raise HTTPException(400, "Saisis au moins un film que tu as aimé.")
+    return rec.recommend(req.movie_ids, req.n, tmdb_ids=req.tmdb_ids)
 
 
 def main() -> None:

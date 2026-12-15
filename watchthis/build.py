@@ -3,7 +3,10 @@
     python -m watchthis.build all                 # MovieLens 32M + TMDB si clé
     python -m watchthis.build all --dataset small # version rapide (~9 000 films, 100 000 notes)
     python -m watchthis.build all --synthetic     # données inventées, sans réseau
-    python -m watchthis.build ranker              # ne refaire qu'une étape
+    python -m watchthis.build style               # ne refaire qu'une étape
+
+L'étape style télécharge le Tag Genome 2021 de MovieLens (1,8 Go, une seule fois)
+et n'en garde que scores/glmer.csv et raw/metadata.json, dans data/raw.
 """
 from __future__ import annotations
 
@@ -17,7 +20,7 @@ import scipy.sparse as sp
 
 from . import config
 
-STEPS = ["catalog", "embed", "keywords", "als", "graph", "ranker"]
+STEPS = ["catalog", "embed", "als", "style", "eval"]
 
 
 def step_catalog(args) -> None:
@@ -83,44 +86,53 @@ def step_als(args) -> None:
     train_r = ratings[~ratings.user_id.isin(held)]
     index = {int(m): i for i, m in enumerate(cat.movie_id)}
     factors = 32 if args.synthetic else args.factors
-    print(f"ALS sur {train_r.user_id.nunique()} utilisateurs ({len(held)} mis de côté pour LightGBM) …")
+    print(f"ALS sur {train_r.user_id.nunique()} utilisateurs ({len(held)} mis de côté pour la vérification) …")
     Y = train(train_r, len(cat), index, factors=factors)
     np.savez(config.ALS_PATH, item_factors=Y, heldout_users=held)
 
 
-def step_keywords(args) -> None:
-    from .embed import load_embedder
-    from .sources.keywords import build, save
+def step_style(args) -> None:
+    from .sources.style import build, find_genome, save
 
     cat = pd.read_pickle(config.CATALOG_PATH)
-    state = build(cat, load_embedder())
-    save(state, config.KEYWORDS_PATH)
-    print(f"Mots-clés : {len(state['vocab'])} encodés, {state['M'].nnz} liens films ↔ mots-clés.")
+    emb = np.load(config.EMB_PATH)
+    als = np.load(config.ALS_PATH)["item_factors"] if config.ALS_PATH.exists() else None
+    if args.synthetic:
+        from .synthetic import genome
+
+        path = config.RAW_DIR / "genome_synth" / "glmer.csv"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        genome(cat).to_csv(path, index=False)
+    else:
+        path = find_genome(config.RAW_DIR)
+        if path is None:
+            from .data.genome import download
+
+            path = download(config.RAW_DIR)
+    meta = next(iter(sorted(path.parent.parent.glob("**/metadata.json"))), None)
+    state = build(cat, emb, als, path, meta)
+    save(state, config.STYLE_PATH)
+    r = state["report"]
+    print(f"Style : {r['tags']} étiquettes ({r['person_tags_removed']} noms de personnes et {r['judgement_tags_removed']} jugements retirés), "
+          f"{r['measured']} films mesurés, {r['predicted_with_als']} estimés avec leurs notes, "
+          f"{r['predicted_content_only']} estimés depuis leur contenu seul.")
+    print(f"Qualité de l'estimation (corrélation avec le profil mesuré, films mis de côté) : "
+          f"contenu seul {r['content_corr']}, contenu + notes {r.get('als_corr', '-')}")
+    config.METRICS_PATH.write_text(json.dumps({"style": r}, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
-def step_graph(args) -> None:
-    from .sources.graph import build
+def step_eval(args) -> None:
+    from .evaluate import evaluate, print_report
+    from .recommender import Recommender
 
-    cat = pd.read_pickle(config.CATALOG_PATH)
-    M, ents, idf = build(cat)
-    sp.save_npz(config.GRAPH_PATH, M)
-    pd.DataFrame({"name": ents, "idf": idf}).to_pickle(config.GRAPH_META)
-    print(f"Graphe : {M.shape[0]} films, {M.shape[1]} entités, {M.nnz} liens.")
-
-
-def step_ranker(args) -> None:
-    from .recommender import N_CANDIDATES, Recommender
-    from .train_ranker import train
-
-    for p_ in (config.RANKER_PATH, config.RANKER_FALLBACK_PATH):
-        p_.unlink(missing_ok=True)  # on simule les requêtes sans ancien classeur
     rec = Recommender.load()
     ratings = pd.read_pickle(config.RATINGS_PATH)
     held = np.load(config.ALS_PATH)["heldout_users"]
-    n_q = min(args.queries, 600) if args.synthetic else args.queries
-    report = train(rec, ratings, held, n_queries=n_q, debias=args.debias)
-    print(f"Rappel des candidats (films du thème parmi les {N_CANDIDATES}) : {report['candidate_recall']:.1%}")
-    print(json.dumps(report["metrics"], indent=2, ensure_ascii=False))
+    report = evaluate(rec, ratings, held, n_users=100 if args.synthetic else args.eval_users)
+    print_report(report)
+    metrics = json.loads(config.METRICS_PATH.read_text(encoding="utf-8")) if config.METRICS_PATH.exists() else {}
+    metrics["eval"] = report
+    config.METRICS_PATH.write_text(json.dumps(metrics, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
 def main(argv=None) -> None:
@@ -134,9 +146,7 @@ def main(argv=None) -> None:
     p.add_argument("--factors", type=int, default=64)
     p.add_argument("--tmdb-extra", type=int, default=3000,
                    help="films TMDB récents à ajouter au catalogue (0 pour aucun ; clé TMDB requise)")
-    p.add_argument("--queries", type=int, default=3000, help="requêtes simulées pour LightGBM")
-    p.add_argument("--debias", type=float, default=1.0,
-                   help="0 à 1 : poids donné aux films pertinents peu connus pendant l'entraînement (0 = aucun)")
+    p.add_argument("--eval-users", type=int, default=400, help="utilisateurs mis de côté pour la vérification")
     args = p.parse_args(argv)
     steps = STEPS if args.step == "all" else [args.step]
     for s in steps:
