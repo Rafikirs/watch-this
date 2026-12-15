@@ -1,25 +1,25 @@
 const $ = (s, el = document) => el.querySelector(s);
 const slotsEl = $("#slots");
-const chosen = new Map(); // clé « t<id TMDB> » -> série
+const chosen = new Map(); // key "t<TMDB id>" -> show
 const keyOf = (f) => `t${f.tmdb_id}`;
 let catalogInfo = "";
 
-const GENRES = { action: "Action", aventure: "Aventure", animation: "Animation", famille: "Famille",
-  comedie: "Comédie", crime: "Policier", documentaire: "Documentaire", drame: "Drame",
-  fantastique: "Fantastique", "film-noir": "Film noir", histoire: "Historique", horreur: "Horreur",
-  musical: "Musical", mystere: "Mystère", romance: "Romance", sf: "SF", thriller: "Thriller",
-  guerre: "Guerre", western: "Western" };
+const GENRES = { action: "Action", adventure: "Adventure", animation: "Animation", family: "Family",
+  comedy: "Comedy", crime: "Crime", documentary: "Documentary", drama: "Drama",
+  fantasy: "Fantasy", "film-noir": "Film noir", history: "History", horror: "Horror",
+  musical: "Musical", mystery: "Mystery", romance: "Romance", scifi: "Sci-fi", thriller: "Thriller",
+  war: "War", western: "Western" };
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const thumb = (f, cls = "") => f.poster
   ? `<img class="${cls}" src="${esc(f.poster.replace("/w342/", "/w92/"))}" alt="" loading="lazy">`
   : `<div class="ph ${cls}">${esc((f.title || "?")[0])}</div>`;
-const displayTitle = (f) => f.title_fr && f.title_fr !== f.title ? `${f.title_fr} <small>(${esc(f.title)})</small>` : esc(f.title);
+const displayTitle = (f) => f.original_title && f.original_title !== f.title ? `${esc(f.title)} <small>(${esc(f.original_title)})</small>` : esc(f.title);
 const years = (f) => (f.year ? (f.year_end && f.year_end !== f.year ? `${f.year}–${f.status === "Returning Series" ? "" : f.year_end}` : `${f.year}`) : "");
-const seasons = (f) => (f.n_seasons ? `${f.n_seasons} saison${f.n_seasons > 1 ? "s" : ""}` : "");
-const fmtRuntime = (m) => (m ? (m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")}` : `${m} min`) : "");
+const seasons = (f) => (f.n_seasons ? `${f.n_seasons} season${f.n_seasons > 1 ? "s" : ""}` : "");
+const fmtRuntime = (m) => (m ? (m >= 60 ? `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}` : `${m} min`) : "");
 
-// ---------------------------------------------------------------- encadrés « série aimée »
+// ---------------------------------------------------------------- "liked show" boxes
 function addEmptySlot(focus = false) {
   const node = $("#slot-empty").content.firstElementChild.cloneNode(true);
   slotsEl.appendChild(node);
@@ -35,7 +35,7 @@ function wireSlot(slot) {
   let noMatch = false;
   const render = () => {
     if (noMatch) {
-      list.innerHTML = `<li class="none" aria-disabled="true">Aucune série trouvée${catalogInfo}.</li>`;
+      list.innerHTML = `<li class="none" aria-disabled="true">No show found${catalogInfo}.</li>`;
       list.hidden = false;
       return;
     }
@@ -83,36 +83,36 @@ function wireSlot(slot) {
 function fillSlot(slot, f) {
   slot.className = "slot filled";
   slot.innerHTML = `${thumb(f)}<span class="t"><b>${displayTitle(f)}</b><small>${[years(f), seasons(f)].filter(Boolean).join(" · ")}</small></span>
-    <button type="button" title="Retirer" aria-label="Retirer">×</button>`;
+    <button type="button" title="Remove" aria-label="Remove">×</button>`;
   $("button", slot).addEventListener("click", () => { chosen.delete(keyOf(f)); slot.remove(); });
 }
 
-// ---------------------------------------------------------------- recommandations
+// ---------------------------------------------------------------- recommendations
 $("#form").addEventListener("submit", async (e) => {
   e.preventDefault();
   if (chosen.size === 0) { $("#slots input")?.focus(); return; }
   const btn = $("#go");
-  btn.disabled = true; btn.textContent = "Recherche…";
+  btn.disabled = true; btn.textContent = "Searching…";
   try {
     const r = await fetch("/api/series/recommend", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ n: 24, tmdb_ids: [...chosen.values()].map((f) => f.tmdb_id) }),
     });
     const data = await r.json();
-    if (!r.ok) throw new Error(data.detail || "Erreur");
+    if (!r.ok) throw new Error(data.detail || "Error");
     showResults(data);
   } catch (err) {
     $("#out").hidden = false;
     $("#results").innerHTML = `<p class="empty-msg">${esc(err.message)}</p>`;
   } finally {
-    btn.disabled = false; btn.textContent = "Trouver des séries";
+    btn.disabled = false; btn.textContent = "Find shows";
   }
 });
 
 function showResults(data) {
   $("#out").hidden = false;
   if (!data.results.length) {
-    $("#results").innerHTML = `<p class="empty-msg">Aucune série assez proche en style. Essaie avec d'autres séries.</p>`;
+    $("#results").innerHTML = `<p class="empty-msg">No show is close enough in style. Try other shows.</p>`;
     return;
   }
   $("#results").innerHTML = data.results.map((f) => `
@@ -122,16 +122,16 @@ function showResults(data) {
         <h3>${displayTitle(f)}</h3>
         <div class="meta">${[years(f), seasons(f), f.genres.slice(0, 3).map((g) => GENRES[g] || g).join(", ")].filter(Boolean).join(" · ")}</div>
         ${f.overview ? `<div class="ov">${esc(f.overview)}</div>` : ""}
-        <div class="because">Parce que tu as aimé <b>${esc(f.because)}</b>${f.shared?.length ? ` · en commun : ${f.shared.map(esc).join(", ")}` : ""}</div>
-        <div class="badges">${f.discovery ? `<span class="badge disc" title="Série moins connue, proposée pour varier">découverte</span>` : ""}</div>
+        <div class="because">Because you liked <b>${esc(f.because)}</b>${f.shared?.length ? ` · in common: ${f.shared.map(esc).join(", ")}` : ""}</div>
+        <div class="badges">${f.discovery ? `<span class="badge disc" title="Lesser-known show, suggested for variety">discovery</span>` : ""}</div>
       </div>
     </a>`).join("");
   $("#out").scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
-// ---------------------------------------------------------------- démarrage
+// ---------------------------------------------------------------- start-up
 addEmptySlot();
 fetch("/api/series/status").then((r) => r.json()).then((s) => {
   if (s.detail) { $("#warning").textContent = s.detail; $("#warning").hidden = false; return; }
-  if (s.series && !s.tmdb_search) catalogInfo = ` dans le catalogue (${s.series.toLocaleString("fr-FR")} séries)`;
+  if (s.series && !s.tmdb_search) catalogInfo = ` in the catalog (${s.series.toLocaleString("en-US")} shows)`;
 }).catch(() => {});

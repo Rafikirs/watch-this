@@ -1,4 +1,4 @@
-"""Mode séries, sur données synthétiques (sans réseau) : build complet et API."""
+"""TV show mode on synthetic data (no network): full build and API."""
 import importlib
 import json
 
@@ -7,7 +7,7 @@ import pytest
 
 from watchthis.synthetic import STYLE_TAGS, THEMES
 
-# thème synthétique -> genres TMDB des séries
+# synthetic theme -> TMDB TV genres
 TV_THEMES = {0: [35], 3: [10765, 18], 4: [80], 6: [37]}
 
 
@@ -20,11 +20,11 @@ def _fake_series(n_per_theme=30):
         for k, tid in enumerate(ids):
             style = ", ".join(rng.choice(STYLE_TAGS[t], size=2, replace=False))
             out[tid] = {
-                "name": f"Série {name} {k}", "original_name": "", "name_fr": "",
-                "overview": f"Une série {name} : {', '.join(rng.choice(kws, size=3, replace=False))}.",
+                "name": f"Show {name} {k}", "original_name": "", "name_fr": "",
+                "overview": f"A {name} show: {', '.join(rng.choice(kws, size=3, replace=False))}.",
                 "overview_fr": "", "first_air_date": f"{2000 + k % 20}-01-01", "last_air_date": "2024-01-01",
                 "status": "Ended", "n_seasons": 3, "episode_runtime": 45, "genre_ids": gids,
-                "created_by": [f"Créateur {name} {k % 4}"], "networks": ["HBO"], "cast": [f"Acteur {name} {k % 9}"],
+                "created_by": [f"Creator {name} {k % 4}"], "networks": ["HBO"], "cast": [f"Actor {name} {k % 9}"],
                 "keywords": list(rng.choice(kws, size=3, replace=False)), "original_language": lang,
                 "origin_country": ["US"], "poster_path": "", "vote_count": int(1000 / (k + 1)) + 50,
                 "vote_average": 7.0 + (k % 5) / 5, "imdb_id": f"tt{tid}",
@@ -53,7 +53,7 @@ def built(tmp_path_factory):
     from watchthis.series import paths, tmdb_tv
     import pandas as pd
 
-    # avis de films : leurs étiquettes de style apparaissent dans le texte
+    # movie reviews: their style tags appear in the text
     cat = pd.read_pickle(config.CATALOG_PATH)
     paths.MOVIE_REVIEWS_CACHE.mkdir(parents=True)
     for r in cat.itertuples():
@@ -80,37 +80,37 @@ def test_artefacts_series(built):
     assert m["links"]["linked"] == m["links"]["series"] == 120
 
 
-def test_series_du_meme_style(built):
+def test_shows_in_the_same_style(built):
     from watchthis.series.recommender import SeriesRecommender
 
     rec = SeriesRecommender.load()
-    sf = [503000, 503001]  # thème 3 = sf ; 506000 = western
+    scifi = [503000, 503001]  # theme 3 = scifi; 506000 = western
     res = rec.recommend([506000, 506001], n=12)["results"]
     assert len(res) == 12
     assert sum("western" in r["genres"] for r in res) >= 11
     assert all(r["tmdb_id"] not in (506000, 506001) for r in res)
-    res = rec.recommend(sf, n=10)["results"]
-    assert sum("sf" in r["genres"] for r in res) >= 9
+    res = rec.recommend(scifi, n=10)["results"]
+    assert sum("scifi" in r["genres"] for r in res) >= 9
 
 
-def test_deux_series_differentes(built):
+def test_two_different_shows(built):
     from watchthis.series.recommender import SeriesRecommender
 
     rec = SeriesRecommender.load()
     res = rec.recommend([500000, 506000], n=10)["results"]
     g = [set(r["genres"]) for r in res]
-    assert sum("western" in x for x in g) >= 3 and sum("comedie" in x for x in g) >= 3
+    assert sum("western" in x for x in g) >= 3 and sum("comedy" in x for x in g) >= 3
     assert len({r["because"] for r in res}) == 2
 
 
-def test_style_lu_par_la_classe_des_films(built):
+def test_style_read_by_the_movie_class(built):
     from watchthis.sources.style import Style
 
     st = Style.load(built.STYLE_PATH)
     assert st.S.shape[0] == 120 and not st.measured.any()
 
 
-def test_api_series_et_films(built, monkeypatch):
+def test_api_shows_and_movies(built, monkeypatch):
     from fastapi.testclient import TestClient
 
     from watchthis.series import app as series_app
@@ -121,20 +121,20 @@ def test_api_series_et_films(built, monkeypatch):
     monkeypatch.setattr(tmdb_tv, "search", lambda q, limit=8: [])
     client = TestClient(series_app.app)
     assert client.get("/series").status_code == 200
-    assert client.get("/").status_code == 200                     # le site des films est toujours là
-    hits = client.get("/api/series/search", params={"q": "série western 3"}).json()
-    assert hits and hits[0]["title"] == "Série western 3"
+    assert client.get("/").status_code == 200                     # the movie site is still there
+    hits = client.get("/api/series/search", params={"q": "show western 3"}).json()
+    assert hits and hits[0]["title"] == "Show western 3"
     r = client.post("/api/series/recommend", json={"tmdb_ids": [hits[0]["tmdb_id"]]})
     assert r.status_code == 200 and r.json()["results"]
     assert client.post("/api/series/recommend", json={"tmdb_ids": []}).status_code == 400
 
 
-def test_serie_hors_catalogue(built, monkeypatch):
+def test_show_outside_catalog(built, monkeypatch):
     from watchthis.series import tmdb_tv
     from watchthis.series.recommender import SeriesRecommender
 
     rec = SeriesRecommender.load()
-    extra = dict(_fake_series()[506004], name="Nouveau western", reviews=[])
+    extra = dict(_fake_series()[506004], name="New western", reviews=[])
     monkeypatch.setattr(tmdb_tv, "details", lambda tid: extra)
     res = rec.recommend([999999], n=8)["results"]
     assert res and sum("western" in r["genres"] for r in res) >= 7

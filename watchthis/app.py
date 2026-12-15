@@ -1,4 +1,4 @@
-"""Serveur web local : `python -m watchthis.app` puis http://127.0.0.1:8000"""
+"""Local web server: `python -m watchthis.app` then http://127.0.0.1:8000"""
 from __future__ import annotations
 
 import os
@@ -23,14 +23,14 @@ app.mount("/static", StaticFiles(directory=STATIC), name="static")
 @lru_cache(maxsize=1)
 def engine() -> tuple[Recommender, TitleIndex]:
     if not config.CATALOG_PATH.exists() or not config.STYLE_PATH.exists():
-        raise HTTPException(503, "Modèles absents : lance d'abord `python -m watchthis.build all`.")
+        raise HTTPException(503, "Models missing: run `python -m watchthis.build all` first.")
     rec = Recommender.load()
     return rec, TitleIndex(rec.cat)
 
 
 class RecoRequest(BaseModel):
     movie_ids: list[int] = Field(default_factory=list, max_length=30)
-    tmdb_ids: list[int] = Field(default_factory=list, max_length=30)  # films hors catalogue
+    tmdb_ids: list[int] = Field(default_factory=list, max_length=30)  # movies outside the catalog
     n: int = Field(24, ge=1, le=60)
 
 
@@ -54,7 +54,7 @@ def status():
 
 @app.get("/api/search")
 def search(q: str, limit: int = 8):
-    """Titres du catalogue d'abord, complétés par la recherche TMDB (tous les films)."""
+    """Catalog titles first, completed by the TMDB search (any movie)."""
     rec, idx = engine()
     limit = min(limit, 20)
     hits = [i for i in idx.search(q, limit) if not rec._seed_only[i]]
@@ -76,7 +76,7 @@ def search(q: str, limit: int = 8):
             out.append({
                 "movie_id": None, "tmdb_id": m["id"], "external": True,
                 "title": m.get("title") or m.get("original_title") or "?",
-                "title_fr": "", "original_title": m.get("original_title") or "",
+                "original_title": m.get("original_title") or "",
                 "year": int(m["release_date"][:4]) if m.get("release_date") else None,
                 "runtime": None, "genres": [], "directors": [],
                 "poster": f"https://image.tmdb.org/t/p/w342{m['poster_path']}" if m.get("poster_path") else None,
@@ -88,7 +88,7 @@ def search(q: str, limit: int = 8):
 def recommend(req: RecoRequest):
     rec, _ = engine()
     if not req.movie_ids and not req.tmdb_ids:
-        raise HTTPException(400, "Saisis au moins un film que tu as aimé.")
+        raise HTTPException(400, "Enter at least one movie you liked.")
     return rec.recommend(req.movie_ids, req.n, tmdb_ids=req.tmdb_ids)
 
 

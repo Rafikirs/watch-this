@@ -1,15 +1,15 @@
-"""Vérification automatique sur des utilisateurs MovieLens mis de côté (jamais vus par l'ALS).
+"""Automatic evaluation on held-out MovieLens users (never seen by ALS).
 
-Pour chaque utilisateur : 1 à 3 films qu'il a aimés servent de graines, on regarde
-si les 24 films proposés font partie de ses autres films aimés. On mesure aussi :
-  - la ressemblance de style moyenne entre chaque film proposé et la graine la plus
-    proche (pour vérifier qu'aucune reco « hors sujet » ne passe) ;
-  - la part de films « hors sujet » (cosinus de style < MIN_STYLE) ;
-  - la part de découvertes.
+For each user, 1 to 3 movies they liked are the seeds, and we check whether the 24
+recommended movies are among their other liked movies. We also measure:
+  - the mean style similarity between each recommendation and its closest seed
+    (to check that no off-topic recommendation gets through);
+  - the share of off-topic movies (style cosine < MIN_STYLE);
+  - the share of discoveries.
 
-Attention : « l'utilisateur a aussi aimé » n'est pas « ça ressemble ». Le
-collaboratif seul a forcément un meilleur rappel ; ce qu'on veut, c'est garder un
-rappel proche tout en restant cohérent en style.
+Note: "the user also liked it" is not "it is similar". Collaborative filtering alone
+necessarily has a better recall; the goal is a close recall while staying
+consistent in style.
 """
 from __future__ import annotations
 
@@ -59,13 +59,13 @@ def _top(scores: np.ndarray, rec: R.Recommender, seeds: list[int]) -> np.ndarray
 
 def variants(rec: R.Recommender, seeds: list[int]) -> dict[str, np.ndarray]:
     idx, _, _ = rec.rank(seeds)
-    out = {"Style + collaboratif (site)": idx[R.mix_known(np.arange(len(idx)), rec.known[idx], N_SHOW)]}
+    out = {"Style + collaborative (site)": idx[R.mix_known(np.arange(len(idx)), rec.known[idx], N_SHOW)]}
     if rec.collab is not None:
         sb = rec.collab.scores(rec.collab.user_vector(seeds))
         if sb is not None:
-            out["Collaboratif seul"] = _top(sb, rec, seeds)
-    out["Style seul"] = _top(np.max(np.stack([rec.style.similarity(s) for s in seeds]), axis=0), rec, seeds)
-    out["Popularité seule"] = _top(rec.cat.n_ratings.to_numpy(dtype=float), rec, seeds)
+            out["Collaborative only"] = _top(sb, rec, seeds)
+    out["Style only"] = _top(np.max(np.stack([rec.style.similarity(s) for s in seeds]), axis=0), rec, seeds)
+    out["Popularity only"] = _top(rec.cat.n_ratings.to_numpy(dtype=float), rec, seeds)
     return out
 
 
@@ -83,8 +83,8 @@ def evaluate(rec: R.Recommender, ratings: pd.DataFrame, users: np.ndarray, n_use
 
 
 def print_report(report: dict) -> None:
-    print(f"{report['n_queries']} utilisateurs mis de côté, {report['n_show']} films proposés")
-    print(f"{'':30s} {'rappel':>7s} {'précision':>9s} {'style':>6s} {'hors sujet':>10s} {'découvertes':>11s}")
+    print(f"{report['n_queries']} held-out users, {report['n_show']} recommended movies")
+    print(f"{'':30s} {'recall':>7s} {'precision':>9s} {'style':>6s} {'off topic':>10s} {'discoveries':>11s}")
     for name, m in report["variants"].items():
         print(f"{name:30s} {m['recall']:7.3f} {m['precision']:9.3f} {m['style']:6.3f} "
               f"{m['off_topic']:10.1%} {m['discoveries']:11.1%}")

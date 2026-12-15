@@ -1,62 +1,59 @@
-# Mode séries
+# TV show mode
 
-Même principe que pour les films, mais pour les séries : tu saisis des séries que
-tu as aimées, le site te propose des séries (et seulement des séries).
+Same principle as for movies, for TV shows: enter shows you liked, and the site
+suggests shows (and only shows).
 
-Tout le mode séries vit dans ce dossier (plus `tests/test_series.py`). Le code des
-films n'est pas modifié : pour revenir en arrière, il suffit de supprimer les deux.
+The whole TV show mode lives in this folder (plus `tests/test_series.py`). The movie
+code is not modified: to roll back, delete both.
 
-## Démarrage
+## Getting started
 
-Le mode films doit être construit avant (`python -m watchthis.build all`) : le style
-des séries est appris sur les films du Tag Genome.
+The movie mode must be built first (`python -m watchthis.build all`): the style of
+TV shows is learnt on the Tag Genome movies.
 
-Dans `.env`, à côté de la clé TMDB (obligatoire ici), une clé Trakt gratuite
-(facultative mais conseillée) : créer une application sur
-https://trakt.tv/oauth/applications/new (redirect uri `urn:ietf:wg:oauth:2.0:oob`)
-et copier son Client ID :
+In `.env`, next to the TMDB key (required here), a free Trakt key (optional but
+recommended): create an app on https://trakt.tv/oauth/applications/new (redirect
+uri `urn:ietf:wg:oauth:2.0:oob`) and copy its Client ID:
 
 ```
 TRAKT_CLIENT_ID=...
 ```
 
 ```
-python -m watchthis.series.build all   # ~40 min la première fois (Trakt est lent), tout est mis en cache
-python -m watchthis.series.app         # films : http://127.0.0.1:8000   séries : http://127.0.0.1:8000/series
+python -m watchthis.series.build all   # ~40 min the first time (Trakt is slow), everything is cached
+python -m watchthis.series.app         # movies: http://127.0.0.1:8000   TV shows: http://127.0.0.1:8000/series
 ```
 
-`--n 3000` pour un catalogue plus petit (défaut : les 5 000 séries les plus votées
-sur TMDB, hors téléréalité, talk-shows, actualités et feuilletons).
+`--n 3000` for a smaller catalog (default: the 5,000 most voted shows on TMDB,
+without reality TV, talk shows, news and soaps).
 
-## Comment ça marche
+## How it works
 
-**Style.** Il n'existe pas de Tag Genome pour les séries. On apprend, sur les films
-qu'il couvre, à prédire leurs scores d'étiquettes (« dark », « funny »,
-« slow paced »…) à partir de ce qu'on sait d'un titre : synopsis, genres, mots-clés
-TMDB, et surtout ses avis TMDB (leur embedding, et la fréquence de chaque étiquette
-dans leur texte). On applique ensuite ces modèles aux séries. La qualité (corrélation
-avec le vrai profil sur des films mis de côté) est affichée par le build.
+**Style.** There is no Tag Genome for TV shows. On the movies it covers, we learn to
+predict tag scores ("dark", "funny", "slow paced"…) from what we know about a
+title: synopsis, genres, TMDB keywords, and above all its TMDB reviews (their
+embedding, and how often each tag appears in their text). These models are then
+applied to the shows. The quality (correlation with the true profile on held-out
+movies) is printed by the build.
 
-**« Collaboratif ».** Pas de grande base publique de notes de séries : on utilise
-les séries liées de Trakt (calculées d'après ce que regardent ses utilisateurs) et
-les recommandations TMDB, comme un graphe (liens directs, plus un peu les liens à
-deux pas).
+**"Collaborative".** There is no large public dataset of TV show ratings: we use
+Trakt's related shows (computed from what its users watch) and TMDB
+recommendations, as a graph (direct links, plus a little of the two-step links).
 
-**Classement.** Pour chaque série saisie : les 150 séries les plus proches en style
-(cosinus ≥ 0,15), notées 45 % liens, 40 % style, 10 % note moyenne, 5 % mêmes
-créateurs ou acteurs, moins une pénalité d'époque ; alternance entre les séries
-saisies ; au moins 50 % de séries connues et 30 % de découvertes. Réglages en tête
-de `recommender.py`.
+**Ranking.** For each liked show: the 150 closest shows in style (cosine ≥ 0.15),
+scored 45% links, 40% style, 10% mean rating, 5% same creators or actors, minus an
+era penalty; liked shows take turns; at least 50% known shows and 30% discoveries.
+Settings at the top of `recommender.py`.
 
-## Fichiers
+## Files
 
 ```
-tmdb_tv.py      séries TMDB (liste, fiches, avis) et avis des films
-trakt.py        séries liées Trakt
-style.py        vecteurs de style appris sur le Tag Genome des films
-links.py        graphe des séries liées
-recommender.py  filtre de style, classement
-build.py        construction (data/series, caches data/tmdb_tv, data/tmdb_reviews, data/trakt)
-app.py          site films + séries (page /series, API /api/series/…)
-static/         page séries
+tmdb_tv.py      TMDB shows (list, records, reviews) and movie reviews
+trakt.py        Trakt related shows
+style.py        style vectors learnt on the movie Tag Genome
+links.py        graph of related shows
+recommender.py  style filter, ranking
+build.py        build (data/series, caches data/tmdb_tv, data/tmdb_reviews, data/trakt)
+app.py          movie + TV show site (/series page, /api/series/… API)
+static/         TV show page
 ```

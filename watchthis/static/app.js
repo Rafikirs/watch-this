@@ -1,23 +1,23 @@
 const $ = (s, el = document) => el.querySelector(s);
 const slotsEl = $("#slots");
-const chosen = new Map(); // clé -> film (clé = id catalogue, ou « t<id TMDB> » hors catalogue)
+const chosen = new Map(); // key -> movie (key = catalog id, or "t<TMDB id>" outside the catalog)
 const keyOf = (f) => (f.movie_id != null ? `m${f.movie_id}` : `t${f.tmdb_id}`);
 let catalogInfo = "";
 
-const GENRES = { action: "Action", aventure: "Aventure", animation: "Animation", famille: "Famille",
-  comedie: "Comédie", crime: "Policier", documentaire: "Documentaire", drame: "Drame",
-  fantastique: "Fantastique", "film-noir": "Film noir", histoire: "Historique", horreur: "Horreur",
-  musical: "Musical", mystere: "Mystère", romance: "Romance", sf: "SF", thriller: "Thriller",
-  guerre: "Guerre", western: "Western" };
+const GENRES = { action: "Action", adventure: "Adventure", animation: "Animation", family: "Family",
+  comedy: "Comedy", crime: "Crime", documentary: "Documentary", drama: "Drama",
+  fantasy: "Fantasy", "film-noir": "Film noir", history: "History", horror: "Horror",
+  musical: "Musical", mystery: "Mystery", romance: "Romance", scifi: "Sci-fi", thriller: "Thriller",
+  war: "War", western: "Western" };
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const thumb = (f, cls = "") => f.poster
   ? `<img class="${cls}" src="${esc(f.poster.replace("/w342/", "/w92/"))}" alt="" loading="lazy">`
   : `<div class="ph ${cls}">${esc((f.title || "?")[0])}</div>`;
-const displayTitle = (f) => f.title_fr && f.title_fr !== f.title ? `${f.title_fr} <small>(${esc(f.title)})</small>` : esc(f.title);
-const fmtRuntime = (m) => (m ? (m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")}` : `${m} min`) : "");
+const displayTitle = (f) => f.original_title && f.original_title !== f.title ? `${esc(f.title)} <small>(${esc(f.original_title)})</small>` : esc(f.title);
+const fmtRuntime = (m) => (m ? (m >= 60 ? `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}` : `${m} min`) : "");
 
-// ---------------------------------------------------------------- encadrés « film aimé »
+// ---------------------------------------------------------------- "liked movie" boxes
 function addEmptySlot(focus = false) {
   const node = $("#slot-empty").content.firstElementChild.cloneNode(true);
   slotsEl.appendChild(node);
@@ -33,7 +33,7 @@ function wireSlot(slot) {
   let noMatch = false;
   const render = () => {
     if (noMatch) {
-      list.innerHTML = `<li class="none" aria-disabled="true">Aucun film trouvé${catalogInfo}.</li>`;
+      list.innerHTML = `<li class="none" aria-disabled="true">No movie found${catalogInfo}.</li>`;
       list.hidden = false;
       return;
     }
@@ -81,16 +81,16 @@ function wireSlot(slot) {
 function fillSlot(slot, f) {
   slot.className = "slot filled";
   slot.innerHTML = `${thumb(f)}<span class="t"><b>${displayTitle(f)}</b><small>${[f.year, fmtRuntime(f.runtime)].filter(Boolean).join(" · ")}</small></span>
-    <button type="button" title="Retirer" aria-label="Retirer">×</button>`;
+    <button type="button" title="Remove" aria-label="Remove">×</button>`;
   $("button", slot).addEventListener("click", () => { chosen.delete(keyOf(f)); slot.remove(); });
 }
 
-// ---------------------------------------------------------------- recommandations
+// ---------------------------------------------------------------- recommendations
 $("#form").addEventListener("submit", async (e) => {
   e.preventDefault();
   if (chosen.size === 0) { $("#slots input")?.focus(); return; }
   const btn = $("#go");
-  btn.disabled = true; btn.textContent = "Recherche…";
+  btn.disabled = true; btn.textContent = "Searching…";
   try {
     const r = await fetch("/api/recommend", {
       method: "POST", headers: { "Content-Type": "application/json" },
@@ -101,20 +101,20 @@ $("#form").addEventListener("submit", async (e) => {
       }),
     });
     const data = await r.json();
-    if (!r.ok) throw new Error(data.detail || "Erreur");
+    if (!r.ok) throw new Error(data.detail || "Error");
     showResults(data);
   } catch (err) {
     $("#out").hidden = false;
     $("#results").innerHTML = `<p class="empty-msg">${esc(err.message)}</p>`;
   } finally {
-    btn.disabled = false; btn.textContent = "Trouver des films";
+    btn.disabled = false; btn.textContent = "Find movies";
   }
 });
 
 function showResults(data) {
   $("#out").hidden = false;
   if (!data.results.length) {
-    $("#results").innerHTML = `<p class="empty-msg">Aucun film assez proche en style. Essaie avec d'autres films.</p>`;
+    $("#results").innerHTML = `<p class="empty-msg">No movie is close enough in style. Try other movies.</p>`;
     return;
   }
   $("#results").innerHTML = data.results.map((f) => `
@@ -124,20 +124,20 @@ function showResults(data) {
         <h3>${displayTitle(f)}</h3>
         <div class="meta">${[f.year, fmtRuntime(f.runtime), f.genres.slice(0, 3).map((g) => GENRES[g] || g).join(", ")].filter(Boolean).join(" · ")}</div>
         ${f.overview ? `<div class="ov">${esc(f.overview)}</div>` : ""}
-        <div class="because">Parce que tu as aimé <b>${esc(f.because)}</b>${f.shared?.length ? ` · en commun : ${f.shared.map(esc).join(", ")}` : ""}</div>
-        <div class="badges">${f.discovery ? `<span class="badge disc" title="Film moins connu, proposé pour varier">découverte</span>` : ""}</div>
+        <div class="because">Because you liked <b>${esc(f.because)}</b>${f.shared?.length ? ` · in common: ${f.shared.map(esc).join(", ")}` : ""}</div>
+        <div class="badges">${f.discovery ? `<span class="badge disc" title="Lesser-known movie, suggested for variety">discovery</span>` : ""}</div>
       </div>
     </a>`).join("");
   $("#out").scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
-// ---------------------------------------------------------------- démarrage
+// ---------------------------------------------------------------- start-up
 addEmptySlot();
 fetch("/api/status").then((r) => r.json()).then((s) => {
-  if (s.movies && !s.tmdb_search) catalogInfo = ` dans le catalogue (${s.movies.toLocaleString("fr-FR")} films${s.year_max ? `, jusqu'à ${s.year_max}` : ""}). Ajoute une clé TMDB pour chercher tous les films`;
+  if (s.movies && !s.tmdb_search) catalogInfo = ` in the catalog (${s.movies.toLocaleString("en-US")} movies${s.year_max ? `, up to ${s.year_max}` : ""}). Add a TMDB key to search all movies`;
   if (s.detail) { $("#warning").textContent = s.detail; $("#warning").hidden = false; return; }
   if (!s.enriched) {
-    $("#warning").textContent = "Catalogue sans données TMDB : pas d'affiches ni de synopsis (voir README).";
+    $("#warning").textContent = "Catalog without TMDB data: no posters or synopses (see README).";
     $("#warning").hidden = false;
   }
 }).catch(() => {});

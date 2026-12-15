@@ -1,8 +1,8 @@
-"""Embeddings de texte, calculés en local.
+"""Text embeddings, computed locally.
 
-Par défaut : modèle multilingue open source via `fastembed` (ONNX, pas besoin de
-PyTorch ni de GPU). Repli : LSA (TF-IDF + SVD) de scikit-learn, sans
-téléchargement, utilisé par les tests et si le modèle est indisponible.
+Default: open-source multilingual model through `fastembed` (ONNX, no PyTorch or GPU
+needed). Fallback: LSA (TF-IDF + SVD), no download, used by the tests and when the
+model is unavailable.
 """
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ import numpy as np
 import pandas as pd
 
 from .config import EMB_META, EMB_PATH, EMBED_MODEL, MODEL_DIR
-from .text import GENRE_LABELS
+from .text import LEGACY_GENRES
 
 
 def _normalize(x: np.ndarray) -> np.ndarray:
@@ -39,7 +39,7 @@ class FastEmbedder:
 
 
 class LsaEmbedder:
-    """TF-IDF + SVD tronquée, en numpy/scipy seulement (aucune autre extension compilée)."""
+    """TF-IDF + truncated SVD, numpy/scipy only (no other compiled extension)."""
 
     kind = "lsa"
 
@@ -97,11 +97,24 @@ class LsaEmbedder:
                 "components": self.components}
 
 
+# The stored embeddings were computed from a French template (genre labels and
+# headings below). Titles added at run time must be encoded the same way, so the
+# template stays as it is until all embeddings are rebuilt.
+EMBED_GENRE_LABELS = {
+    "action": "Action", "adventure": "Aventure", "animation": "Animation", "family": "Famille",
+    "comedy": "Comédie", "crime": "Policier", "documentary": "Documentaire", "drama": "Drame",
+    "fantasy": "Fantastique", "film-noir": "Film noir", "history": "Historique", "horror": "Horreur",
+    "musical": "Musical", "mystery": "Mystère", "romance": "Romance", "scifi": "Science-fiction",
+    "thriller": "Thriller", "war": "Guerre", "western": "Western",
+}
+
+
 def movie_text(row: pd.Series) -> str:
-    """Texte qui représente un film pour l'embedding."""
+    """Text that represents a title for the embedding."""
     parts = [f"{row['title']}."]
     if row.get("genres"):
-        parts.append("Genres : " + ", ".join(GENRE_LABELS.get(g, g) for g in row["genres"]) + ".")
+        labels = (EMBED_GENRE_LABELS.get(LEGACY_GENRES.get(g, g), g) for g in row["genres"])
+        parts.append("Genres : " + ", ".join(labels) + ".")
     overview = row.get("overview_fr") or row.get("overview") or ""
     if overview:
         parts.append(overview)
@@ -117,13 +130,13 @@ def build_embeddings(cat: pd.DataFrame, backend: str = "auto") -> np.ndarray:
     if backend in ("auto", "fastembed"):
         try:
             model = FastEmbedder()
-            print(f"Embeddings avec {model.model_name} ({len(texts)} films) …")
+            print(f"Embeddings with {model.model_name} ({len(texts)} titles)…")
             emb = model.encode(texts)
             state = model.state()
-        except Exception as e:  # pas de réseau, modèle introuvable…
+        except Exception as e:  # no network, model not found…
             if backend == "fastembed":
                 raise
-            print(f"⚠ fastembed indisponible ({e}) : repli sur LSA.")
+            print(f"⚠ fastembed unavailable ({e}): falling back to LSA.")
     if emb is None:
         model = LsaEmbedder().fit(texts)
         emb = model.encode(texts)

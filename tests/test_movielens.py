@@ -6,7 +6,7 @@ def test_parse_title():
     assert parse_title("Superbad (2007)") == ("Superbad", [], 2007.0)
 
 
-def test_load_et_enrich(tmp_path, monkeypatch):
+def test_load_and_enrich(tmp_path, monkeypatch):
     import json
 
     import watchthis.data.tmdb as tmdb
@@ -17,10 +17,10 @@ def test_load_et_enrich(tmp_path, monkeypatch):
     (tmp_path / "ratings.csv").write_text(
         "userId,movieId,rating,timestamp\n" + "".join(f"{u},{m},4.5,0\n" for u in range(1, 4) for m in (1, 2)) + "1,3,3.0,0\n")
     (tmp_path / "links.csv").write_text("movieId,imdbId,tmdbId\n1,0119038,9421\n2,0829482,8363\n3,1,1\n")
-    (tmp_path / "tags.csv").write_text("userId,movieId,tag,timestamp\n1,1,quiproquo,0\n2,1,Quiproquo,0\n")
+    (tmp_path / "tags.csv").write_text("userId,movieId,tag,timestamp\n1,1,mix-up,0\n2,1,Mix-up,0\n")
     cat, ratings = load_movielens(tmp_path, min_ratings=2)
     assert list(cat.title) == ["The Dinner Game", "Superbad"] and len(ratings) == 6
-    assert cat.tags[0] == ["quiproquo"]
+    assert cat.tags[0] == ["mix-up"]
 
     cache = tmp_path / "tmdb"
     cache.mkdir()

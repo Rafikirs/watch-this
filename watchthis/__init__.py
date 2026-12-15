@@ -1,1 +1,1 @@
-"""watch-this : recommandation de films en local à partir des films aimés (style + collaboratif)."""
+"""watch-this: local movie and TV show recommendations from titles you liked (style + collaborative)."""

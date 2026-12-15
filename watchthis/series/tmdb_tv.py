@@ -1,6 +1,6 @@
-"""Séries TMDB : liste des plus votées, fiches détaillées, avis ; avis des films.
+"""TMDB TV shows: most voted list, detailed records, reviews; movie reviews.
 
-Chaque réponse est mise en cache sur disque : relancer ne retélécharge que ce qui manque.
+Every response is cached on disk: running again only fetches what is missing.
 """
 from __future__ import annotations
 
@@ -14,13 +14,13 @@ from ..data.tmdb import _auth, api_key
 from .paths import MOVIE_REVIEWS_CACHE, TV_CACHE
 
 BASE = "https://api.themoviedb.org/3"
-# Genres TMDB des séries -> clés de genres du projet (les mêmes que pour les films).
+# TMDB TV genres -> the project's genre keys (the same as for movies).
 TV_GENRES = {
-    10759: ["action", "aventure"], 16: ["animation"], 35: ["comedie"], 80: ["crime"],
-    99: ["documentaire"], 18: ["drame"], 10751: ["famille"], 10762: ["famille"],
-    9648: ["mystere"], 10765: ["sf", "fantastique"], 10768: ["guerre"], 37: ["western"],
+    10759: ["action", "adventure"], 16: ["animation"], 35: ["comedy"], 80: ["crime"],
+    99: ["documentary"], 18: ["drama"], 10751: ["family"], 10762: ["family"],
+    9648: ["mystery"], 10765: ["scifi", "fantasy"], 10768: ["war"], 37: ["western"],
 }
-EXCLUDED_GENRES = "10763,10764,10766,10767"  # actualités, téléréalité, feuilletons, talk-shows
+EXCLUDED_GENRES = "10763,10764,10766,10767"  # news, reality, soaps, talk shows
 MAX_REVIEWS = 10
 REVIEW_CHARS = 3000
 
@@ -28,7 +28,7 @@ REVIEW_CHARS = 3000
 def _key() -> str:
     key = api_key()
     if not key:
-        raise SystemExit("TMDB_API_KEY absente : le mode séries a besoin de TMDB (voir README).")
+        raise SystemExit("TMDB_API_KEY missing: the TV show mode needs TMDB (see README).")
     return key
 
 
@@ -42,7 +42,7 @@ def _get(path: str, **params) -> dict:
 
 
 def discover(n: int, min_votes: int = 100) -> list[int]:
-    """Identifiants TMDB des `n` séries les plus votées (hors téléréalité, talk-shows…)."""
+    """TMDB ids of the `n` most voted shows (no reality TV, talk shows…)."""
     ids: list[int] = []
     page = 1
     while len(ids) < n and page <= 500:
@@ -58,11 +58,11 @@ def discover(n: int, min_votes: int = 100) -> list[int]:
 
 
 def search(query: str, limit: int = 8) -> list[dict]:
-    res = _get("/search/tv", query=query, language="fr-FR").get("results", [])
+    res = _get("/search/tv", query=query, language="en-US").get("results", [])
     return sorted(res, key=lambda m: -(m.get("vote_count") or 0))[:limit]
 
 
-# ---------------------------------------------------------------- téléchargement en parallèle
+# ---------------------------------------------------------------- parallel download
 async def _fetch_all(items: list[tuple[str, Path]], params: dict, slim, label: str,
                      concurrency: int = 16) -> None:
     import httpx
@@ -88,13 +88,13 @@ async def _fetch_all(items: list[tuple[str, Path]], params: dict, slim, label: s
                     if r.status_code == 404:
                         out.write_text("{}", encoding="utf-8")
                     elif r.status_code == 401:
-                        raise SystemExit("Clé TMDB refusée (401). Vérifie TMDB_API_KEY.")
+                        raise SystemExit("TMDB key rejected (401). Check TMDB_API_KEY.")
                     elif r.is_success:
                         out.write_text(json.dumps(slim(r.json()), ensure_ascii=False), encoding="utf-8")
                     break
             done += 1
             if done % 200 == 0 or done == len(items):
-                print(f"\r  {label} : {done}/{len(items)}", end="", flush=True)
+                print(f"\r  {label}: {done}/{len(items)}", end="", flush=True)
 
         await asyncio.gather(*(one(p, o) for p, o in items))
     print()
@@ -106,7 +106,7 @@ def _reviews(d: dict) -> list[str]:
 
 
 def slim_tv(d: dict) -> dict:
-    """Ne garde que ce qui sert d'une fiche série TMDB."""
+    """Keep only what is used from a TMDB show record."""
     fr = next((t["data"] for t in d.get("translations", {}).get("translations", [])
                if t.get("iso_639_1") == "fr"), {})
     cast = sorted(d.get("aggregate_credits", d.get("credits", {})).get("cast", []),
@@ -147,12 +147,12 @@ def fetch_series(ids: list[int]) -> None:
     TV_CACHE.mkdir(parents=True, exist_ok=True)
     todo = [(f"/tv/{t}", TV_CACHE / f"{t}.json") for t in ids if not (TV_CACHE / f"{t}.json").exists()]
     if todo:
-        print(f"Fiches TMDB de {len(todo)} séries (cache : {TV_CACHE}) …")
-        asyncio.run(_fetch_all(todo, TV_PARAMS, slim_tv, "séries"))
+        print(f"TMDB records of {len(todo)} shows (cache: {TV_CACHE})…")
+        asyncio.run(_fetch_all(todo, TV_PARAMS, slim_tv, "shows"))
 
 
 def details(tid: int) -> dict:
-    """Fiche d'une série (cache, sinon TMDB)."""
+    """Record of a show (cache, else TMDB)."""
     p = TV_CACHE / f"{int(tid)}.json"
     if p.exists():
         d = json.loads(p.read_text(encoding="utf-8"))
@@ -165,13 +165,13 @@ def details(tid: int) -> dict:
 
 
 def fetch_movie_reviews(tmdb_ids: list[int]) -> None:
-    """Avis TMDB des films (en anglais surtout) : servent à apprendre le style à partir du texte."""
+    """TMDB movie reviews (mostly English): used to learn style from text."""
     MOVIE_REVIEWS_CACHE.mkdir(parents=True, exist_ok=True)
     todo = [(f"/movie/{t}/reviews", MOVIE_REVIEWS_CACHE / f"{t}.json") for t in tmdb_ids
             if not (MOVIE_REVIEWS_CACHE / f"{t}.json").exists()]
     if todo:
-        print(f"Avis TMDB de {len(todo)} films (cache : {MOVIE_REVIEWS_CACHE}) …")
-        asyncio.run(_fetch_all(todo, {}, lambda d: {"reviews": _reviews(d)}, "avis de films"))
+        print(f"TMDB reviews of {len(todo)} movies (cache: {MOVIE_REVIEWS_CACHE})…")
+        asyncio.run(_fetch_all(todo, {}, lambda d: {"reviews": _reviews(d)}, "movie reviews"))
 
 
 def movie_reviews(tmdb_id) -> list[str]:
@@ -184,7 +184,7 @@ def movie_reviews(tmdb_id) -> list[str]:
 
 
 def catalog_row(tid: int, d: dict) -> dict:
-    """Ligne de catalogue d'une série, avec les mêmes noms de colonnes que les films quand c'est possible."""
+    """Catalog row of a show, with the same column names as movies where possible."""
     genres = sorted({g for i in d.get("genre_ids", []) for g in TV_GENRES.get(i, [])})
     year = float(d["first_air_date"][:4]) if d.get("first_air_date") else float("nan")
     end = float(d["last_air_date"][:4]) if d.get("last_air_date") else year

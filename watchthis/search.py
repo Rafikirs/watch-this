@@ -1,4 +1,4 @@
-"""Recherche de titres pour l'autocomplétion des encadrés « film aimé »."""
+"""Title search for the autocomplete of the "liked movie" boxes."""
 from __future__ import annotations
 
 import numpy as np

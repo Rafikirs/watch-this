@@ -1,4 +1,4 @@
-"""Téléchargement du Tag Genome 2021 de MovieLens (on n'en garde que deux fichiers)."""
+"""Download of the MovieLens Tag Genome 2021 (only two of its files are kept)."""
 from __future__ import annotations
 
 import zipfile
@@ -9,21 +9,21 @@ KEEP = ("scores/glmer.csv", "raw/metadata.json")
 
 
 def download(raw_dir: Path) -> Path:
-    """Télécharge l'archive (1,8 Go), extrait scores/glmer.csv et raw/metadata.json, puis la supprime."""
+    """Download the archive (1.8 GB), extract scores/glmer.csv and raw/metadata.json, then delete it."""
     import httpx
 
-    print(f"Téléchargement de {URL} (1,8 Go, reprend là où il s'est arrêté) …")
+    print(f"Downloading {URL} (1.8 GB, resumes where it stopped)…")
     raw_dir.mkdir(parents=True, exist_ok=True)
     zpath = raw_dir / "genome_2021.zip"
-    for _ in range(20):  # la connexion coupe parfois : on reprend là où on s'était arrêté
+    for _ in range(20):  # the connection sometimes drops: resume where we stopped
         if _is_zip(zpath):
             break
         try:
             _fetch(zpath)
         except httpx.HTTPError as e:
-            print(f"\n  coupure ({type(e).__name__}), reprise …")
+            print(f"\n  connection lost ({type(e).__name__}), resuming…")
     if not _is_zip(zpath):
-        raise SystemExit("Téléchargement du Tag Genome impossible : relance la commande plus tard.")
+        raise SystemExit("Could not download the Tag Genome: run the command again later.")
     with zipfile.ZipFile(zpath) as z:
         for name in z.namelist():
             if name.endswith(KEEP):
@@ -31,7 +31,7 @@ def download(raw_dir: Path) -> Path:
     zpath.unlink()
     hits = sorted(raw_dir.glob("**/glmer.csv"))
     if not hits:
-        raise SystemExit("glmer.csv absent de l'archive du Tag Genome.")
+        raise SystemExit("glmer.csv is missing from the Tag Genome archive.")
     return hits[0]
 
 
@@ -43,10 +43,10 @@ def _fetch(zpath: Path) -> None:
     timeout = httpx.Timeout(60.0, connect=30.0)
     with httpx.Client(follow_redirects=True, timeout=timeout) as client, \
             client.stream("GET", URL, headers=headers) as r:
-        if r.status_code == 416:  # déjà complet
+        if r.status_code == 416:  # already complete
             return
         r.raise_for_status()
-        if have and r.status_code != 206:  # le serveur ne sait pas reprendre : on recommence
+        if have and r.status_code != 206:  # the server cannot resume: start again
             have = 0
         total = have + int(r.headers.get("content-length", 0))
         done = have
@@ -54,7 +54,7 @@ def _fetch(zpath: Path) -> None:
             for chunk in r.iter_bytes(1 << 20):
                 f.write(chunk)
                 done += len(chunk)
-                print(f"\r  {done / 1e6:7.0f} Mo / {total / 1e6:.0f} Mo", end="", flush=True)
+                print(f"\r  {done / 1e6:7.0f} MB / {total / 1e6:.0f} MB", end="", flush=True)
     print()
 
 

@@ -1,6 +1,6 @@
-"""Mode séries : tout ce qui concerne les séries vit dans ce dossier.
+"""TV show mode: everything about TV shows lives in this folder.
 
-Il réutilise des briques du mode films (clé TMDB, embeddings, modèle de style
-appris sur le Tag Genome, dosage connus/découvertes) sans modifier leur code.
-Pour revenir en arrière : supprimer ce dossier et tests/test_series.py.
+It reuses parts of the movie mode (TMDB key, embeddings, style model learnt on the
+Tag Genome, known/discovery mix) without changing their code.
+To roll back: delete this folder and tests/test_series.py.
 """
