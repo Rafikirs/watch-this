@@ -113,7 +113,7 @@ def step_style(args) -> None:
     state = build(cat, emb, als, path, meta)
     save(state, config.STYLE_PATH)
     r = state["report"]
-    print(f"Style : {r['tags']} étiquettes ({r['person_tags_removed']} noms de personnes retirés), "
+    print(f"Style : {r['tags']} étiquettes ({r['person_tags_removed']} noms de personnes et {r['judgement_tags_removed']} jugements retirés), "
           f"{r['measured']} films mesurés, {r['predicted_with_als']} estimés avec leurs notes, "
           f"{r['predicted_content_only']} estimés depuis leur contenu seul.")
     print(f"Qualité de l'estimation (corrélation avec le profil mesuré, films mis de côté) : "

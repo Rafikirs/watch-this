@@ -32,10 +32,10 @@ from . import config
 from .sources.collaborative import Collaborative
 from .sources.style import Style
 
-STYLE_POOL = 300        # films retenus par graine (les plus proches en style)…
+STYLE_POOL = 200        # films retenus par graine (les plus proches en style)…
 MIN_STYLE = 0.15        # … avec au moins ce cosinus de style
-W_COLLAB = 0.55
-W_STYLE = 0.30
+W_COLLAB = 0.45
+W_STYLE = 0.40
 W_QUALITY = 0.10
 W_PEOPLE = 0.05
 ERA_WEIGHT = 0.25       # pénalité maximale d'époque (sur une note entre 0 et 1)

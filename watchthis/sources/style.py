@@ -32,6 +32,32 @@ MIN_KW_DF = 5          # mots-clés gardés : présents dans au moins 5 films
 MAX_KW = 4000
 RIDGE_LAMBDAS = (1.0, 3.0, 10.0, 30.0, 100.0)
 PREDICTED_TRUST = 0.9  # un vecteur estimé compte un peu moins qu'un vecteur mesuré
+# Étiquettes d'un seul mot qui désignent une personne (les noms complets sont repérés seuls ;
+# un seul mot comme « mars » ou « dragon » serait trop ambigu).
+SINGLE_NAME_TAGS = {"almodovar", "arnold", "gilliam", "hitchcock", "kubrick", "kurosawa", "lynch",
+                    "miyazaki", "shakespeare", "spielberg", "tarantino", "coen bros", "coen brothers",
+                    "depp & burton", "francis ford copolla", "sophia coppola", "jay and silent bob",
+                    "view askew"}
+# Étiquettes qui jugent le film (qualité, prix, classements) ou parlent de la série,
+# pas de son style : elles rapprochaient Alien de Die Hard (« 70mm », « masterpiece »).
+NOT_STYLE_PREFIXES = ("oscar", "author:", "afi 100", "saturn award")
+NOT_STYLE_TAGS = {
+    "3d", "70mm", "amazing cinematography", "amazing photography", "awesome", "awesome soundtrack",
+    "bad", "bad acting", "bad cgi", "bad ending", "bad plot", "bad science", "bad script", "bad sequel",
+    "beautifully filmed", "better than expected", "better than the american version", "book was better",
+    "boring", "boring!", "brilliant", "bullshit history", "classic", "crappy sequel", "criterion",
+    "directorial debut", "disappointing", "easily confused with other movie(s) (title)", "effects",
+    "entertaining", "excellent", "excellent script", "exceptional acting", "franchise", "genius",
+    "golden palm", "good", "good acting", "good action", "good dialogue", "good music", "good sequel",
+    "good soundtrack", "good story", "great", "great acting", "great cinematography", "great dialogue",
+    "great ending", "great movie", "great music", "great soundtrack", "horrible", "imdb top 250",
+    "interesting", "lame", "masterpiece", "movielens top pick", "not as good as the first", "not funny",
+    "notable soundtrack", "original", "overrated", "perfect", "pg", "pg-13", "plot", "plot holes",
+    "pointless", "predictable", "prequel", "remade", "remake", "script", "sequel", "sequels", "series",
+    "so bad it's funny", "so bad it's good", "special", "story", "stupid", "stupid as hell", "too long",
+    "trilogy", "underrated", "unfunny", "very good", "very interesting", "waste of time",
+    "watch the credits", "cinematography", "dialogue",
+}
 
 
 # ---------------------------------------------------------------- lecture du genome
@@ -70,7 +96,7 @@ def person_tags(tags: list[str], cat: pd.DataFrame) -> set[str]:
         if col in cat:
             for lst in cat[col]:
                 names.update(norm(x) for x in lst)
-    return {t for t in tags if norm(t) in names}
+    return {t for t in tags if (" " in norm(t) and norm(t) in names) or norm(t) in SINGLE_NAME_TAGS}
 
 
 def align(cat: pd.DataFrame, wide: pd.DataFrame, imdb_map: dict[int, int]) -> np.ndarray:
@@ -162,6 +188,8 @@ def build(cat: pd.DataFrame, emb: np.ndarray, als: np.ndarray | None,
           genome_path: Path, metadata_path: Path | None = None) -> dict:
     wide, tags = read_genome(genome_path)
     drop = person_tags(tags, cat)
+    not_style = {t for t in tags if t in NOT_STYLE_TAGS or t.startswith(NOT_STYLE_PREFIXES)}
+    drop |= not_style
     keep = [t for t in tags if t not in drop]
     wide = wide[keep]
     rows = align(cat, wide, read_imdb_map(metadata_path))
@@ -173,7 +201,8 @@ def build(cat: pd.DataFrame, emb: np.ndarray, als: np.ndarray | None,
     feats = Features.fit(cat)
     Xc = feats.content(emb, list(cat.genres), list(cat.keywords))
     (Wc, mxc, myc), lam_c, q_c = fit_ridge(Xc[measured], S[measured])
-    report = {"tags": T, "person_tags_removed": len(drop), "measured": int(measured.sum()),
+    report = {"tags": T, "person_tags_removed": len(drop - not_style), "judgement_tags_removed": len(not_style),
+              "measured": int(measured.sum()),
               "content_lambda": lam_c, "content_corr": round(q_c, 3)}
 
     has_als = np.zeros(len(cat), dtype=bool)
