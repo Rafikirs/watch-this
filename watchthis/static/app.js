@@ -9,9 +9,6 @@ const GENRES = { action: "Action", aventure: "Aventure", animation: "Animation",
   fantastique: "Fantastique", "film-noir": "Film noir", histoire: "Historique", horreur: "Horreur",
   musical: "Musical", mystere: "Mystère", romance: "Romance", sf: "SF", thriller: "Thriller",
   guerre: "Guerre", western: "Western" };
-const SOURCES = { A: "A · proche de ta description", B: "B · aimé par des gens aux goûts proches",
-  C: "C · liens avec tes films (réalisateur, acteurs, mots-clés)",
-  K: "K · mots-clés qui correspondent à ta description" };
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const thumb = (f, cls = "") => f.poster
@@ -91,15 +88,14 @@ function fillSlot(slot, f) {
 // ---------------------------------------------------------------- recommandations
 $("#form").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const description = $("#description").value.trim();
-  if (!description && chosen.size === 0) { $("#description").focus(); return; }
+  if (chosen.size === 0) { $("#slots input")?.focus(); return; }
   const btn = $("#go");
   btn.disabled = true; btn.textContent = "Recherche…";
   try {
     const r = await fetch("/api/recommend", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        description, n: 24,
+        n: 24,
         movie_ids: [...chosen.values()].filter((f) => f.movie_id != null).map((f) => f.movie_id),
         tmdb_ids: [...chosen.values()].filter((f) => f.movie_id == null).map((f) => f.tmdb_id),
       }),
@@ -109,7 +105,6 @@ $("#form").addEventListener("submit", async (e) => {
     showResults(data);
   } catch (err) {
     $("#out").hidden = false;
-    $("#filters").innerHTML = "";
     $("#results").innerHTML = `<p class="empty-msg">${esc(err.message)}</p>`;
   } finally {
     btn.disabled = false; btn.textContent = "Trouver des films";
@@ -118,10 +113,8 @@ $("#form").addEventListener("submit", async (e) => {
 
 function showResults(data) {
   $("#out").hidden = false;
-  $("#filters").innerHTML = data.filters.length
-    ? `Filtres compris : ${data.filters.map((f) => `<span class="chip">${esc(f)}</span>`).join("")}` : "";
   if (!data.results.length) {
-    $("#results").innerHTML = `<p class="empty-msg">Aucun film ne respecte ces contraintes. Essaie d'en assouplir une.</p>`;
+    $("#results").innerHTML = `<p class="empty-msg">Aucun film assez proche en style. Essaie avec d'autres films.</p>`;
     return;
   }
   $("#results").innerHTML = data.results.map((f) => `
@@ -131,7 +124,8 @@ function showResults(data) {
         <h3>${displayTitle(f)}</h3>
         <div class="meta">${[f.year, fmtRuntime(f.runtime), f.genres.slice(0, 3).map((g) => GENRES[g] || g).join(", ")].filter(Boolean).join(" · ")}</div>
         ${f.overview ? `<div class="ov">${esc(f.overview)}</div>` : ""}
-        <div class="badges">${f.sources.map((s) => `<span class="badge ${s}" title="${esc(SOURCES[s])}">${s}</span>`).join("")}${f.discovery ? `<span class="badge disc" title="Film moins connu, proposé pour varier">découverte</span>` : ""}</div>
+        <div class="because">Parce que tu as aimé <b>${esc(f.because)}</b>${f.shared?.length ? ` · en commun : ${f.shared.map(esc).join(", ")}` : ""}</div>
+        <div class="badges">${f.discovery ? `<span class="badge disc" title="Film moins connu, proposé pour varier">découverte</span>` : ""}</div>
       </div>
     </a>`).join("");
   $("#out").scrollIntoView({ behavior: "smooth", block: "start" });
@@ -143,7 +137,7 @@ fetch("/api/status").then((r) => r.json()).then((s) => {
   if (s.movies && !s.tmdb_search) catalogInfo = ` dans le catalogue (${s.movies.toLocaleString("fr-FR")} films${s.year_max ? `, jusqu'à ${s.year_max}` : ""}). Ajoute une clé TMDB pour chercher tous les films`;
   if (s.detail) { $("#warning").textContent = s.detail; $("#warning").hidden = false; return; }
   if (!s.enriched) {
-    $("#warning").textContent = "Catalogue sans données TMDB : pas d'affiches, et les filtres de durée et de langue sont ignorés (voir README).";
+    $("#warning").textContent = "Catalogue sans données TMDB : pas d'affiches ni de synopsis (voir README).";
     $("#warning").hidden = false;
   }
 }).catch(() => {});

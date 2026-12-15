@@ -1,1 +1,1 @@
-"""watch-this : recommandation de films en local (embeddings + ALS + graphe + LightGBM)."""
+"""watch-this : recommandation de films en local à partir des films aimés (style + collaboratif)."""

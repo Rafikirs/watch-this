@@ -27,14 +27,10 @@ RATINGS_PATH = MODEL_DIR / "ratings.pkl"
 EMB_PATH = MODEL_DIR / "embeddings.npy"
 EMB_META = MODEL_DIR / "embedder.pkl"
 ALS_PATH = MODEL_DIR / "als.npz"
-GRAPH_PATH = MODEL_DIR / "graph.npz"
-GRAPH_META = MODEL_DIR / "graph_entities.pkl"
-KEYWORDS_PATH = MODEL_DIR / "keywords.pkl"        # source K (mots-clés)
-RANKER_PATH = MODEL_DIR / "ranker.txt"            # LightGBM
-RANKER_FALLBACK_PATH = MODEL_DIR / "ranker.pkl"   # repli scikit-learn
+STYLE_PATH = MODEL_DIR / "style.npz"             # vecteurs de style (Tag Genome)
 METRICS_PATH = MODEL_DIR / "metrics.json"
 
-# Modèle d'embeddings multilingue (les descriptions sont en français, les synopsis en anglais).
+# Modèle d'embeddings multilingue (synopsis en français ou en anglais).
 EMBED_MODEL = os.environ.get(
     "WATCHTHIS_EMBED_MODEL", "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
 )

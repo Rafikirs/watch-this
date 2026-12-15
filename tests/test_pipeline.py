@@ -1,71 +1,108 @@
-"""Bout en bout sur données synthétiques : build complet, sources, API."""
+"""Bout en bout sur données synthétiques : build complet, style, collaboratif, API."""
 import importlib
 
+import numpy as np
 import pytest
 
 
 @pytest.fixture(scope="module")
-def built(tmp_path_factory, ):
+def built(tmp_path_factory):
     import os
 
     d = tmp_path_factory.mktemp("data")
     os.environ["WATCHTHIS_DATA"] = str(d)
-    os.environ["WATCHTHIS_RERANKER"] = "off"  # pas de téléchargement pendant les tests
     import watchthis.config as config
     importlib.reload(config)
-    for mod in ["watchthis.recommender", "watchthis.embed", "watchthis.build", "watchthis.train_ranker", "watchthis.app"]:
+    for mod in ["watchthis.recommender", "watchthis.embed", "watchthis.evaluate", "watchthis.build", "watchthis.app"]:
         importlib.reload(importlib.import_module(mod))
     from watchthis.build import main
 
-    main(["all", "--synthetic", "--queries", "600"])
+    main(["all", "--synthetic"])
     return config
 
 
+def _theme_ids(rec, theme, k=2):
+    return [int(m) for m in rec.cat[rec.cat.theme == theme].movie_id[:k]]
+
+
 def test_artefacts(built):
-    for p in [built.CATALOG_PATH, built.EMB_PATH, built.ALS_PATH, built.GRAPH_PATH, built.KEYWORDS_PATH, built.RANKER_PATH, built.METRICS_PATH]:
+    for p in [built.CATALOG_PATH, built.EMB_PATH, built.ALS_PATH, built.STYLE_PATH, built.METRICS_PATH]:
         assert p.exists(), p
 
 
-def test_recommandation_respecte_les_filtres(built):
+def test_style_mesure_et_estime(built):
+    import json
+
+    from watchthis.sources.style import Style
+
+    st = Style.load(built.STYLE_PATH)
+    report = json.loads(built.METRICS_PATH.read_text(encoding="utf-8"))["style"]
+    assert report["person_tags_removed"] == 1                 # le nom de réalisateur est retiré
+    assert not any(t.startswith("réalisateur") for t in st.tags)
+    assert 0 < st.measured.mean() < 1                          # une partie est estimée
+    assert report["content_corr"] > 0.5
+    # un film estimé ressemble surtout aux films de son thème
     from watchthis.recommender import Recommender
 
     rec = Recommender.load()
-    seeds = [int(m) for m in rec.cat[rec.cat.theme == 0].movie_id[:2]]
-    out = rec.recommend("un film court et drôle, pas de comédie romantique", seeds, n=15)
-    assert out["ranker"] == "lightgbm" and out["results"]
-    for r in out["results"]:
-        assert r["movie_id"] not in seeds
-        assert not {"comedie", "romance"} <= set(r["genres"])
-        assert r["runtime"] is None or r["runtime"] <= 100
-    # le thème des films saisis domine
-    top = [r for r in out["results"][:10] if "comedie" in r["genres"]]
-    assert len(top) >= 7
+    i = int(np.flatnonzero(~st.measured)[0])
+    sim = st.similarity(i)
+    top = np.argsort(-sim)[1:11]
+    assert (rec.cat.theme.to_numpy()[top] == rec.cat.theme[i]).mean() >= 0.8
 
 
-def test_chaque_source_produit_des_candidats(built):
-    from watchthis.query import parse
+def test_recommandations_du_meme_style(built):
+    from watchthis.recommender import MIN_STYLE, Recommender
+
+    rec = Recommender.load()
+    seeds = _theme_ids(rec, 6)  # westerns
+    out = rec.recommend(seeds, n=15)
+    res = out["results"]
+    assert len(res) == 15
+    assert all(r["movie_id"] not in seeds for r in res)
+    assert sum("western" in r["genres"] for r in res) >= 14
+    assert all(r["because"] for r in res)
+    # rien sous le seuil de style
+    idx, _, seed_of = rec.rank([rec.id_to_idx[s] for s in seeds])
+    sims = np.array([rec.style.similarity(int(s))[int(i)] for i, s in zip(idx, seed_of)])
+    assert (sims >= MIN_STYLE).all()
+
+
+def test_plusieurs_graines_toutes_representees(built):
     from watchthis.recommender import Recommender
 
     rec = Recommender.load()
-    c = parse("espace astronaute")
-    cand = rec.candidates(c, [3, 11], rec.encode_query(c))
-    for k in "ABC":
-        assert cand.in_source[k].any(), k
+    seeds = _theme_ids(rec, 6, 1) + _theme_ids(rec, 2, 1)  # un western et un film d'horreur
+    res = rec.recommend(seeds, n=12)["results"]
+    themes = {g for r in res for g in r["genres"]}
+    assert "western" in themes and "horreur" in themes
+    becauses = {r["because"] for r in res}
+    assert len(becauses) == 2
 
 
-def test_films_populaires_seulement_si_proches(built):
-    """Un film seul, sans description ni ALS (film récent saisi via TMDB) : les films
-    les mieux notés du catalogue n'entrent pas d'office dans les candidats."""
-    import numpy as np
-
-    from watchthis.query import parse
-    from watchthis.recommender import P_SCOPE, Recommender
+def test_personnes_poids_faible(built):
+    """Même réalisateur mais style différent : jamais proposé."""
+    from watchthis.recommender import Recommender
 
     rec = Recommender.load()
-    for seed in np.flatnonzero(rec.cat.theme == 0)[:5]:
-        cand = rec.candidates(parse(""), [int(seed)], None, use_collab=False)
-        rang = np.expm1(np.minimum(cand.X.a_rank, cand.X.c_rank).to_numpy())
-        assert (rang < P_SCOPE).all()
+    seed = rec.id_to_idx[_theme_ids(rec, 6, 1)[0]]
+    director = next(iter(rec._directors[seed]))
+    rec._directors[0] = {director}  # un film d'un autre thème, même réalisateur
+    idx, _, _ = rec.rank([seed])
+    if rec.cat.theme[0] != 6:
+        assert 0 not in set(idx.tolist())
+
+
+def test_verification_automatique(built):
+    import json
+
+    ev = json.loads(built.METRICS_PATH.read_text(encoding="utf-8"))["eval"]
+    v = ev["variants"]
+    site = v["Style + collaboratif (site)"]
+    assert ev["n_queries"] > 20
+    assert site["off_topic"] == 0.0
+    assert site["style"] > v["Popularité seule"]["style"]
+    assert site["recall"] > v["Popularité seule"]["recall"]
 
 
 def test_api(built):
@@ -78,10 +115,11 @@ def test_api(built):
     assert client.get("/").status_code == 200
     hits = client.get("/api/search", params={"q": "western n°7"}).json()
     assert hits and hits[0]["title"].startswith("Western")
-    r = client.post("/api/recommend", json={"description": "un western", "movie_ids": []})
+    r = client.post("/api/recommend", json={"movie_ids": [hits[0]["movie_id"]]})
     assert r.status_code == 200
-    assert all("western" in f["genres"] for f in r.json()["results"])
-    assert client.post("/api/recommend", json={"description": "", "movie_ids": []}).status_code == 400
+    assert sum("western" in f["genres"] for f in r.json()["results"]) >= 20
+    assert client.post("/api/recommend", json={"movie_ids": []}).status_code == 400
+    assert client.get("/api/status").json()["collaborative"]
 
 
 def _block(monkeypatch, *mods):
@@ -98,31 +136,17 @@ def _block(monkeypatch, *mods):
     monkeypatch.setattr(builtins, "__import__", blocked)
 
 
-@pytest.mark.parametrize("blocked,model,ranker", [
-    (("implicit", "sklearn"), "LightGBM", "lightgbm"),
-    (("implicit", "lightgbm"), "Gradient boosting (sklearn)", "sklearn"),
-    (("implicit", "lightgbm", "sklearn"), "Régression logistique (numpy)", "numpy"),
-])
-def test_replis_dll_bloquees(built, monkeypatch, blocked, model, ranker):
-    import json
-
-    import numpy as np
-
-    _block(monkeypatch, *blocked)
+def test_repli_als_numpy(built, monkeypatch):
+    _block(monkeypatch, "implicit", "sklearn")
     from watchthis.build import main
     from watchthis.recommender import Recommender
 
     main(["als", "--synthetic"])
     assert np.abs(np.load(built.ALS_PATH)["item_factors"]).sum() > 0
-    main(["ranker", "--synthetic", "--queries", "200"])
-    report = json.loads(built.METRICS_PATH.read_text())
-    assert report["model"] == model
+    main(["style", "--synthetic"])
     rec = Recommender.load()
-    assert rec.ranker_name == ranker
-    out = rec.recommend("un western", [1, 7], n=5)
-    assert out["results"] and all("western" in r["genres"] for r in out["results"])
-    m = report["metrics"]
-    assert m[model]["ndcg@10"] >= m["Fusion RRF"]["ndcg@10"] * 0.8
+    res = rec.recommend(_theme_ids(rec, 6), n=5)["results"]
+    assert res and all("western" in r["genres"] for r in res)
 
 
 FAKE_TMDB = {
@@ -136,14 +160,12 @@ FAKE_TMDB = {
 
 
 def test_film_hors_catalogue_via_tmdb(built, monkeypatch):
-    """Un film absent du catalogue, trouvé sur TMDB, sert de graine (A et C, pas B)."""
+    """Un film absent du catalogue, trouvé sur TMDB : style estimé, graines relais pour le collaboratif."""
     from fastapi.testclient import TestClient
 
     import watchthis.data.tmdb as tmdb
     from watchthis.app import app, engine
-    from watchthis.build import main
 
-    main(["ranker", "--synthetic", "--queries", "300"])  # LightGBM (les tests de repli l'ont remplacé)
     monkeypatch.setenv("TMDB_API_KEY", "test")
     monkeypatch.setattr(tmdb, "search", lambda q, limit=8: [
         {"id": 999001, "title": "Les Gens qu'on rencontre en vacances", "original_title": FAKE_TMDB["title"],
@@ -155,18 +177,18 @@ def test_film_hors_catalogue_via_tmdb(built, monkeypatch):
     hits = client.get("/api/search", params={"q": "people we mee"}).json()
     assert hits and hits[-1]["external"] and hits[-1]["movie_id"] is None and hits[-1]["tmdb_id"] == 999001
 
-    r = client.post("/api/recommend", json={"description": "", "movie_ids": [], "tmdb_ids": [999001]})
+    r = client.post("/api/recommend", json={"movie_ids": [], "tmdb_ids": [999001]})
     assert r.status_code == 200, r.text
     res = r.json()["results"]
     assert res and all(f["tmdb_id"] != 999001 for f in res)
-    # le film ressemble aux comédies romantiques : elles doivent dominer
-    assert sum({"comedie", "romance"} <= set(f["genres"]) for f in res[:10]) >= 5
+    assert sum({"comedie", "romance"} <= set(f["genres"]) for f in res[:10]) >= 8
     rec, _ = engine()
     i = rec.tmdb_to_idx[999001]
-    assert rec._seed_only[i] and not rec.collab.known[i] and rec.graph.M.shape[0] == len(rec.cat)
-    # deuxième appel : pas de nouvel ajout
+    assert rec._seed_only[i] and not rec.collab.known[i]
+    assert rec.style.S.shape[0] == len(rec.cat) and not rec.style.measured[i]
+    assert rec.collab_scores(i) is not None  # graines relais
     n = len(rec.cat)
-    client.post("/api/recommend", json={"description": "drôle", "tmdb_ids": [999001]})
+    client.post("/api/recommend", json={"tmdb_ids": [999001]})
     assert len(rec.cat) == n
 
 
@@ -179,8 +201,6 @@ def test_catalog_row():
 
 
 def test_melange_connus_decouvertes():
-    import numpy as np
-
     from watchthis.recommender import mix_known
 
     ranked = np.arange(40)
@@ -189,8 +209,7 @@ def test_melange_connus_decouvertes():
     out = mix_known(ranked, known, 10)
     assert len(out) == len(set(out)) == 10
     assert (~known[out]).sum() == 3            # au moins 30 % de découvertes, pas plus que nécessaire
-    assert list(out[:3]) == [0, 1, 2]         # l'ordre du classeur est respecté tant que les parts le sont
-    # que des découvertes en tête : au moins la moitié de films connus s'il y en a
+    assert list(out[:3]) == [0, 1, 2]         # l'ordre est respecté tant que les parts le sont
     known = np.zeros(40, bool)
     known[[15, 16, 30, 31, 32]] = True
     out = mix_known(ranked, known, 10)
@@ -198,92 +217,13 @@ def test_melange_connus_decouvertes():
     assert list(mix_known(np.arange(4), np.ones(4, bool), 10)) == [0, 1, 2, 3]
 
 
-def test_metriques_honnetes(built):
-    import json
+def test_alignement_par_imdb():
+    import pandas as pd
 
-    report = json.loads(built.METRICS_PATH.read_text())
-    assert set(report["queries"]) == {"train", "val", "test"}
-    assert 0 < report["candidate_recall"] <= 1
-    m = report["metrics"]
-    for k in ("Popularité seule", "Aléatoire (parmi les candidats)", "LightGBM"):
-        assert k in m
-    lo, hi = m["LightGBM"]["ndcg@10 IC95"]
-    assert lo <= m["LightGBM"]["ndcg@10"] <= hi
+    from watchthis.sources.style import align
 
-
-def test_utilisateurs_disjoints():
-    import numpy as np
-
-    from watchthis.train_ranker import split_users
-
-    parts = split_users(np.arange(1000))
-    assert sum(len(p) for p in parts.values()) == 1000
-    assert not set(parts["train"]) & set(parts["test"]) and not set(parts["val"]) & set(parts["test"])
-
-
-
-def test_source_mots_cles(built):
-    import numpy as np
-
-    from watchthis.recommender import Recommender
-
-    rec = Recommender.load()
-    assert "maison hantée" in rec.keywords.match("un film de maison hantée")
-    sk = rec.keywords.scores("maison hantée")
-    top = np.argsort(-sk)[:20]
-    assert all(rec.cat.theme[i] == 2 for i in top)  # thème horreur des données synthétiques
-    out = rec.recommend("un film flippant de maison hantée", [], n=10)
-    assert all("horreur" in r["genres"] for r in out["results"])
-    assert any("K" in r["sources"] for r in out["results"])
-
-
-def test_accents_conserves_pour_les_embeddings():
-    from watchthis.query import parse
-
-    assert parse("un drame émouvant, pas de film de guerre").semantic_text == "drame émouvant"
-    assert "hantée" in parse("un film flippant de maison hantée").semantic_text
-    c = parse("un drame sur l'après-guerre")
-    assert not c.exclude and all("guerre" not in g for g in c.include)
-    assert parse("pas de guerre, une comédie").exclude == [frozenset({"guerre"})]
-
-
-def test_reclasseur(built, monkeypatch):
-    """Le reclasseur réordonne les premiers résultats d'après la description."""
-    import numpy as np
-
-    from watchthis import rerank
-    from watchthis.recommender import Recommender
-
-    class Faux:
-        model_name = "faux"
-
-        def scores(self, query, docs):  # préfère les films dont la fiche parle de « fantôme »
-            return np.array([float("fantôme" in d) for d in docs])
-
-    rec = Recommender.load()
-    assert rec.reranker is None
-    import watchthis.recommender as R
-
-    monkeypatch.setattr(rerank, "WEIGHT", 10.0)  # reclasseur prépondérant : on teste le mécanisme
-    monkeypatch.setattr(R, "MIN_DISCOVERIES", 0.0)  # sans le mélange connus / découvertes
-    monkeypatch.setattr(R, "MIN_KNOWN", 0.0)
-    rec.reranker = Faux()
-    out = rec.recommend("un film de maison hantée", [], n=10)
-    assert out["reranker"] == "faux"
-    fiches = [rerank.doc_text(rec.cat.iloc[rec.id_to_idx[r["movie_id"]]], {}) for r in out["results"][:3]]
-    assert all("fantôme" in f for f in fiches)
-    # sans description : le reclasseur n'intervient pas
-    rec.reranker = None
-    base = rec.recommend("", [1, 7], n=10)
-    rec.reranker = Faux()
-    assert [r["movie_id"] for r in rec.recommend("", [1, 7], n=10)["results"]] == [r["movie_id"] for r in base["results"]]
-
-
-def test_rerank_garde_les_autres_derriere():
-    import numpy as np
-
-    from watchthis.rerank import rerank
-
-    s = np.array([5.0, 4.0, 3.0, 2.0, 1.0])
-    out = rerank(s, np.array([0.0, 0.0, 9.0]), np.array([0, 1, 2]))
-    assert out[2] > out[1] and out[[0, 1, 2]].min() > out[[3, 4]].max()
+    cat = pd.DataFrame({"movie_id": [1, 2, 10000123], "imdb_id": ["tt0114709", "", "0000123"],
+                        "source": ["movielens", "movielens", "tmdb"]})
+    wide = pd.DataFrame({"a": [0.1, 0.2, 0.3]}, index=[1, 2, 77])
+    rows = align(cat, wide, {1: 114709, 2: 999, 77: 123})
+    assert list(rows) == [0, 1, 2]

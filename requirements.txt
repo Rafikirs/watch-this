@@ -1,8 +1,6 @@
 numpy>=1.26
 scipy>=1.11
 pandas>=2.1
-scikit-learn>=1.4        # facultatif : repli si LightGBM est bloqué
-lightgbm>=4.3
 implicit>=0.7
 fastembed>=0.4
 httpx>=0.27

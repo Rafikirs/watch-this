@@ -73,3 +73,27 @@ def make(n_movies: int = 480, n_users: int = 400, seed: int = 0) -> tuple[pd.Dat
     cat["mean_rating"] = cat.movie_id.map(stats["mean"]).fillna(3.0)
     cat = cat[cat.n_ratings > 0].reset_index(drop=True)
     return cat, ratings
+
+
+STYLE_TAGS = [
+    ["funny", "absurd", "witty"], ["romantic", "feel-good", "cute"], ["scary", "creepy", "gore"],
+    ["space", "futuristic", "cerebral"], ["violent", "heist", "noir"], ["whimsical", "magic", "colourful"],
+    ["desert", "gunfight", "frontier"], ["sad", "melancholic", "slow paced"],
+]
+
+
+def genome(cat: pd.DataFrame, coverage: float = 0.8, seed: int = 0) -> pd.DataFrame:
+    """Faux Tag Genome (tag, item_id, score) : chaque thème a ses étiquettes de style.
+
+    Une étiquette porte le nom d'un réalisateur, pour vérifier qu'on la retire.
+    """
+    rng = np.random.default_rng(seed)
+    tags = [t for ts in STYLE_TAGS for t in ts] + ["good soundtrack", "twist ending", cat.directors[0][0].lower()]
+    covered = cat[rng.random(len(cat)) < coverage]
+    rows = []
+    for r in covered.itertuples(index=False):
+        mine = set(STYLE_TAGS[r.theme])
+        for t in tags:
+            base = 0.8 if t in mine else 0.1
+            rows.append((t, int(r.movie_id), float(np.clip(base + rng.normal(0, 0.1), 0, 1))))
+    return pd.DataFrame(rows, columns=["tag", "item_id", "score"])
