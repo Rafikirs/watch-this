@@ -323,5 +323,5 @@ def train(rec: Recommender, ratings: pd.DataFrame, users: np.ndarray, n_queries:
         "metrics": metrics,
         "feature_importance": imp,
     }
-    config.METRICS_PATH.write_text(json.dumps(report, indent=2, ensure_ascii=False))
+    config.METRICS_PATH.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
     return report

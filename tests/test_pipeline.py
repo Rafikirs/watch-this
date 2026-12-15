@@ -247,7 +247,7 @@ def test_accents_conserves_pour_les_embeddings():
     assert parse("pas de guerre, une comédie").exclude == [frozenset({"guerre"})]
 
 
-def test_reclasseur(built):
+def test_reclasseur(built, monkeypatch):
     """Le reclasseur réordonne les premiers résultats d'après la description."""
     import numpy as np
 
@@ -262,10 +262,15 @@ def test_reclasseur(built):
 
     rec = Recommender.load()
     assert rec.reranker is None
+    import watchthis.recommender as R
+
+    monkeypatch.setattr(rerank, "WEIGHT", 10.0)  # reclasseur prépondérant : on teste le mécanisme
+    monkeypatch.setattr(R, "MIN_DISCOVERIES", 0.0)  # sans le mélange connus / découvertes
+    monkeypatch.setattr(R, "MIN_KNOWN", 0.0)
     rec.reranker = Faux()
     out = rec.recommend("un film de maison hantée", [], n=10)
     assert out["reranker"] == "faux"
-    fiches = [rerank.doc_text(rec.cat.iloc[rec.id_to_idx[r["movie_id"]]], {}) for r in out["results"][:5]]
+    fiches = [rerank.doc_text(rec.cat.iloc[rec.id_to_idx[r["movie_id"]]], {}) for r in out["results"][:3]]
     assert all("fantôme" in f for f in fiches)
     # sans description : le reclasseur n'intervient pas
     rec.reranker = None

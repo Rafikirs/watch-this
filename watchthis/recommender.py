@@ -32,7 +32,7 @@ FEATURES = [
     "rrf", "n_sources", "desc_sim", "seed_sim_max", "seed_sim_mean",
     "genre_match", "avoid_match", "seed_genre_jacc", "same_director", "shared_cast",
     "same_collection", "log_n_ratings", "bayes_rating", "year", "runtime",
-    "n_seeds", "has_desc",
+    "n_seeds", "has_desc", "seed_year_gap",
 ]
 
 
@@ -193,11 +193,16 @@ class Recommender:
         # Sans cette borne, les classiques les plus notés (Pulp Fiction, Le Parrain…)
         # entraient dans chaque liste, quel que soit le film saisi, et le classeur,
         # très sensible à la popularité, les mettait en tête.
+        # Avec des films saisis, aucun filet : chaque candidat doit venir d'une source.
+        # Sinon, un film seul sans ALS (film récent) ramenait Là-haut ou Rain Man.
         near = np.zeros(n, dtype=bool)
         for r in ranks.values():
             if r is not None:
                 near |= r < P_SCOPE
-        ranks["P"] = _ranks(sp_, mask & near) if near.any() else _ranks(sp_, mask)
+        if seeds:
+            ranks["P"] = None
+        else:
+            ranks["P"] = _ranks(sp_, mask & near) if near.any() else _ranks(sp_, mask)
         limits = {"A": K_PER_SOURCE, "B": K_PER_SOURCE, "C": K_PER_SOURCE, "K": K_PER_SOURCE, "P": K_POPULAR}
         weights = {"A": 1.0, "B": 1.0, "C": 1.0, "K": 1.0, "P": 0.3}
         rrf = np.zeros(n)
@@ -256,8 +261,13 @@ class Recommender:
             f["same_director"] = np.array([float(bool(self._directors[i] & sd_)) for i in idx])
             f["shared_cast"] = np.array([float(len(self._cast[i] & scast)) for i in idx])
             f["same_collection"] = np.array([float(self._coll[i] in scoll) for i in idx])
+            # écart d'époque avec les films saisis : qui saisit un film de 2026 veut rarement du 1957
+            sy = self._year[seeds]
+            sy = sy[np.isfinite(sy)]
+            f["seed_year_gap"] = np.abs(self._year[idx] - np.median(sy)) if len(sy) else nan
         else:
-            for k in ("seed_sim_max", "seed_sim_mean", "seed_genre_jacc", "same_director", "shared_cast", "same_collection"):
+            for k in ("seed_sim_max", "seed_sim_mean", "seed_genre_jacc", "same_director", "shared_cast", "same_collection",
+                      "seed_year_gap"):
                 f[k] = nan
         wanted, avoid = c.wanted_genres, c.avoid_hints
         f["genre_match"] = (np.array([len(self._genres[i] & wanted) / len(wanted) for i in idx]) if wanted else nan)
@@ -345,7 +355,7 @@ class Recommender:
 
 
 def mix_known(ranked: np.ndarray, known: np.ndarray, n: int,
-              min_discoveries: float = MIN_DISCOVERIES, min_known: float = MIN_KNOWN,
+              min_discoveries: float | None = None, min_known: float | None = None,
               reach: int | None = None) -> np.ndarray:
     """Mélange films connus et découvertes dans les `n` premiers résultats.
 
@@ -355,6 +365,8 @@ def mix_known(ranked: np.ndarray, known: np.ndarray, n: int,
     film de cette famille. Les découvertes ne sont cherchées que parmi les
     3 × n premiers (au moins 50) pour ne pas remonter un film peu pertinent.
     """
+    min_discoveries = MIN_DISCOVERIES if min_discoveries is None else min_discoveries
+    min_known = MIN_KNOWN if min_known is None else min_known
     ranked, known = np.asarray(ranked), np.asarray(known, dtype=bool)
     reach = len(ranked) if reach is None else reach
     pools = {True: [int(j) for j, k in zip(ranked, known) if k],
@@ -416,5 +428,5 @@ def _load_ranker():
 
 def load_metrics() -> dict:
     if config.METRICS_PATH.exists():
-        return json.loads(config.METRICS_PATH.read_text())
+        return json.loads(config.METRICS_PATH.read_text(encoding="utf-8"))
     return {}
