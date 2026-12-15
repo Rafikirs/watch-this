@@ -1,4 +1,4 @@
-"""Téléchargement de MovieLens et construction du catalogue de base."""
+"""MovieLens download and base catalog."""
 from __future__ import annotations
 
 import io
@@ -16,19 +16,19 @@ DATASETS = {
     "32m": ("ml-32m", "https://files.grouplens.org/datasets/movielens/ml-32m.zip"),
 }
 
-# Genres MovieLens -> clés canoniques utilisées partout dans le projet.
+# MovieLens genres -> canonical keys used across the project.
 ML_GENRES = {
-    "Action": "action", "Adventure": "aventure", "Animation": "animation",
-    "Children": "famille", "Comedy": "comedie", "Crime": "crime",
-    "Documentary": "documentaire", "Drama": "drame", "Fantasy": "fantastique",
-    "Film-Noir": "film-noir", "Horror": "horreur", "Musical": "musical",
-    "Mystery": "mystere", "Romance": "romance", "Sci-Fi": "sf",
-    "Thriller": "thriller", "War": "guerre", "Western": "western",
+    "Action": "action", "Adventure": "adventure", "Animation": "animation",
+    "Children": "family", "Comedy": "comedy", "Crime": "crime",
+    "Documentary": "documentary", "Drama": "drama", "Fantasy": "fantasy",
+    "Film-Noir": "film-noir", "Horror": "horror", "Musical": "musical",
+    "Mystery": "mystery", "Romance": "romance", "Sci-Fi": "scifi",
+    "Thriller": "thriller", "War": "war", "Western": "western",
 }
 
 
 def download(dataset: str) -> Path:
-    """Télécharge et extrait l'archive MovieLens (une seule fois)."""
+    """Download and extract the MovieLens archive (once)."""
     import httpx
 
     folder, url = DATASETS[dataset]
@@ -36,7 +36,7 @@ def download(dataset: str) -> Path:
     if (target / "movies.csv").exists():
         return target
     RAW_DIR.mkdir(parents=True, exist_ok=True)
-    print(f"Téléchargement de {url} …")
+    print(f"Downloading {url}…")
     buf = io.BytesIO()
     with httpx.stream("GET", url, follow_redirects=True, timeout=None) as r:
         r.raise_for_status()
@@ -75,7 +75,7 @@ def parse_title(raw: str) -> tuple[str, list[str], float]:
         year = float(m.group(1))
         raw = raw[: m.start()].strip()
     alts = []
-    # titres alternatifs entre parenthèses à la fin (éventuellement plusieurs)
+    # alternative titles in parentheses at the end (possibly several)
     while raw.endswith(")") and "(" in raw:
         i = raw.rfind("(")
         inner = raw[i + 1 : -1].strip()
@@ -87,8 +87,8 @@ def parse_title(raw: str) -> tuple[str, list[str], float]:
 
 
 def load_movielens(folder: Path, min_ratings: int) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Renvoie (catalogue, notes) filtrés sur les films ayant au moins `min_ratings` notes."""
-    print("Lecture des notes MovieLens …")
+    """Return (catalog, ratings) restricted to movies with at least `min_ratings` ratings."""
+    print("Reading MovieLens ratings…")
     ratings = pd.read_csv(
         folder / "ratings.csv",
         usecols=["userId", "movieId", "rating"],

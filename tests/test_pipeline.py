@@ -1,4 +1,4 @@
-"""Bout en bout sur données synthétiques : build complet, style, collaboratif, API."""
+"""End to end on synthetic data: full build, style, collaborative, API."""
 import importlib
 
 import numpy as np
@@ -30,18 +30,18 @@ def test_artefacts(built):
         assert p.exists(), p
 
 
-def test_style_mesure_et_estime(built):
+def test_style_measured_and_estimated(built):
     import json
 
     from watchthis.sources.style import Style
 
     st = Style.load(built.STYLE_PATH)
     report = json.loads(built.METRICS_PATH.read_text(encoding="utf-8"))["style"]
-    assert report["person_tags_removed"] == 1                 # le nom de réalisateur est retiré
-    assert not any(t.startswith("réalisateur") for t in st.tags)
-    assert 0 < st.measured.mean() < 1                          # une partie est estimée
+    assert report["person_tags_removed"] == 1                 # the director's name is removed
+    assert not any(t.startswith("director") for t in st.tags)
+    assert 0 < st.measured.mean() < 1                          # some are estimated
     assert report["content_corr"] > 0.5
-    # un film estimé ressemble surtout aux films de son thème
+    # an estimated movie mostly looks like the movies of its theme
     from watchthis.recommender import Recommender
 
     rec = Recommender.load()
@@ -51,7 +51,7 @@ def test_style_mesure_et_estime(built):
     assert (rec.cat.theme.to_numpy()[top] == rec.cat.theme[i]).mean() >= 0.8
 
 
-def test_recommandations_du_meme_style(built):
+def test_recommendations_in_the_same_style(built):
     from watchthis.recommender import MIN_STYLE, Recommender
 
     rec = Recommender.load()
@@ -62,47 +62,47 @@ def test_recommandations_du_meme_style(built):
     assert all(r["movie_id"] not in seeds for r in res)
     assert sum("western" in r["genres"] for r in res) >= 14
     assert all(r["because"] for r in res)
-    # rien sous le seuil de style
+    # nothing below the style threshold
     idx, _, seed_of = rec.rank([rec.id_to_idx[s] for s in seeds])
     sims = np.array([rec.style.similarity(int(s))[int(i)] for i, s in zip(idx, seed_of)])
     assert (sims >= MIN_STYLE).all()
 
 
-def test_plusieurs_graines_toutes_representees(built):
+def test_several_seeds_all_represented(built):
     from watchthis.recommender import Recommender
 
     rec = Recommender.load()
-    seeds = _theme_ids(rec, 6, 1) + _theme_ids(rec, 2, 1)  # un western et un film d'horreur
+    seeds = _theme_ids(rec, 6, 1) + _theme_ids(rec, 2, 1)  # a western and a horror movie
     res = rec.recommend(seeds, n=12)["results"]
     themes = {g for r in res for g in r["genres"]}
-    assert "western" in themes and "horreur" in themes
+    assert "western" in themes and "horror" in themes
     becauses = {r["because"] for r in res}
     assert len(becauses) == 2
 
 
-def test_personnes_poids_faible(built):
-    """Même réalisateur mais style différent : jamais proposé."""
+def test_people_low_weight(built):
+    """Same director but a different style: never recommended."""
     from watchthis.recommender import Recommender
 
     rec = Recommender.load()
     seed = rec.id_to_idx[_theme_ids(rec, 6, 1)[0]]
     director = next(iter(rec._directors[seed]))
-    rec._directors[0] = {director}  # un film d'un autre thème, même réalisateur
+    rec._directors[0] = {director}  # a movie of another theme, same director
     idx, _, _ = rec.rank([seed])
     if rec.cat.theme[0] != 6:
         assert 0 not in set(idx.tolist())
 
 
-def test_verification_automatique(built):
+def test_automatic_evaluation(built):
     import json
 
     ev = json.loads(built.METRICS_PATH.read_text(encoding="utf-8"))["eval"]
     v = ev["variants"]
-    site = v["Style + collaboratif (site)"]
+    site = v["Style + collaborative (site)"]
     assert ev["n_queries"] > 20
     assert site["off_topic"] == 0.0
-    assert site["style"] > v["Popularité seule"]["style"]
-    assert site["recall"] > v["Popularité seule"]["recall"]
+    assert site["style"] > v["Popularity only"]["style"]
+    assert site["recall"] > v["Popularity only"]["recall"]
 
 
 def test_api(built):
@@ -113,7 +113,7 @@ def test_api(built):
     engine.cache_clear()
     client = TestClient(app)
     assert client.get("/").status_code == 200
-    hits = client.get("/api/search", params={"q": "western n°7"}).json()
+    hits = client.get("/api/search", params={"q": "western no. 7"}).json()
     assert hits and hits[0]["title"].startswith("Western")
     r = client.post("/api/recommend", json={"movie_ids": [hits[0]["movie_id"]]})
     assert r.status_code == 200
@@ -123,20 +123,20 @@ def test_api(built):
 
 
 def _block(monkeypatch, *mods):
-    """Simule Windows Smart App Control qui bloque des DLL."""
+    """Simulate Windows Smart App Control blocking DLLs."""
     import builtins
 
     real_import = builtins.__import__
 
     def blocked(name, *a, **k):
         if name.split(".")[0] in mods:
-            raise ImportError("DLL load failed: bloqué")
+            raise ImportError("DLL load failed: blocked")
         return real_import(name, *a, **k)
 
     monkeypatch.setattr(builtins, "__import__", blocked)
 
 
-def test_repli_als_numpy(built, monkeypatch):
+def test_numpy_als_fallback(built, monkeypatch):
     _block(monkeypatch, "implicit", "sklearn")
     from watchthis.build import main
     from watchthis.recommender import Recommender
@@ -152,15 +152,15 @@ def test_repli_als_numpy(built, monkeypatch):
 FAKE_TMDB = {
     "title": "People We Meet on Vacation", "original_title": "People We Meet on Vacation",
     "release_date": "2026-01-09", "runtime": 117, "original_language": "en", "poster_path": "/p.jpg",
-    "overview": "Un film romcom : mariage, rencontre, amour.", "overview_fr": "", "title_fr": "",
+    "overview": "A romcom movie: wedding, meeting, love.", "overview_fr": "", "title_fr": "",
     "genre_ids": [35, 10749], "collection": "", "vote_count": 900, "vote_average": 7.1,
-    "directors": ["Réalisateur Romcom 1"], "writers": [], "cast": ["Acteur romcom 3", "Acteur romcom 7"],
-    "keywords": ["mariage", "amour"],
+    "directors": ["Director Romcom 1"], "writers": [], "cast": ["Actor romcom 3", "Actor romcom 7"],
+    "keywords": ["wedding", "love"],
 }
 
 
-def test_film_hors_catalogue_via_tmdb(built, monkeypatch):
-    """Un film absent du catalogue, trouvé sur TMDB : style estimé, graines relais pour le collaboratif."""
+def test_movie_outside_catalog_via_tmdb(built, monkeypatch):
+    """A movie missing from the catalog, found on TMDB: estimated style, relay seeds for the collaborative part."""
     from fastapi.testclient import TestClient
 
     import watchthis.data.tmdb as tmdb
@@ -168,7 +168,7 @@ def test_film_hors_catalogue_via_tmdb(built, monkeypatch):
 
     monkeypatch.setenv("TMDB_API_KEY", "test")
     monkeypatch.setattr(tmdb, "search", lambda q, limit=8: [
-        {"id": 999001, "title": "Les Gens qu'on rencontre en vacances", "original_title": FAKE_TMDB["title"],
+        {"id": 999001, "title": "People We Meet on Vacation", "original_title": FAKE_TMDB["title"],
          "release_date": "2026-01-09", "poster_path": "/p.jpg", "popularity": 50}])
     monkeypatch.setattr(tmdb, "details", lambda tid: FAKE_TMDB)
     engine.cache_clear()
@@ -181,12 +181,12 @@ def test_film_hors_catalogue_via_tmdb(built, monkeypatch):
     assert r.status_code == 200, r.text
     res = r.json()["results"]
     assert res and all(f["tmdb_id"] != 999001 for f in res)
-    assert sum({"comedie", "romance"} <= set(f["genres"]) for f in res[:10]) >= 8
+    assert sum({"comedy", "romance"} <= set(f["genres"]) for f in res[:10]) >= 8
     rec, _ = engine()
     i = rec.tmdb_to_idx[999001]
     assert rec._seed_only[i] and not rec.collab.known[i]
     assert rec.style.S.shape[0] == len(rec.cat) and not rec.style.measured[i]
-    assert rec.collab_scores(i) is not None  # graines relais
+    assert rec.collab_scores(i) is not None  # relay seeds
     n = len(rec.cat)
     client.post("/api/recommend", json={"tmdb_ids": [999001]})
     assert len(rec.cat) == n
@@ -197,10 +197,10 @@ def test_catalog_row():
 
     row = catalog_row(999001, FAKE_TMDB)
     assert row["movie_id"] == EXTRA_ID_OFFSET + 999001 and row["year"] == 2026
-    assert row["genres"] == ["comedie", "romance"] and row["mean_rating"] == 3.55
+    assert row["genres"] == ["comedy", "romance"] and row["mean_rating"] == 3.55
 
 
-def test_melange_connus_decouvertes():
+def test_known_discovery_mix():
     from watchthis.recommender import mix_known
 
     ranked = np.arange(40)
@@ -208,8 +208,8 @@ def test_melange_connus_decouvertes():
     known[[12, 20, 25, 33]] = False
     out = mix_known(ranked, known, 10)
     assert len(out) == len(set(out)) == 10
-    assert (~known[out]).sum() == 3            # au moins 30 % de découvertes, pas plus que nécessaire
-    assert list(out[:3]) == [0, 1, 2]         # l'ordre est respecté tant que les parts le sont
+    assert (~known[out]).sum() == 3            # at least 30% discoveries, no more than needed
+    assert list(out[:3]) == [0, 1, 2]         # the order is kept as long as the shares are
     known = np.zeros(40, bool)
     known[[15, 16, 30, 31, 32]] = True
     out = mix_known(ranked, known, 10)
@@ -217,7 +217,7 @@ def test_melange_connus_decouvertes():
     assert list(mix_known(np.arange(4), np.ones(4, bool), 10)) == [0, 1, 2, 3]
 
 
-def test_alignement_par_imdb():
+def test_alignment_by_imdb():
     import pandas as pd
 
     from watchthis.sources.style import align
@@ -227,3 +227,11 @@ def test_alignement_par_imdb():
     wide = pd.DataFrame({"a": [0.1, 0.2, 0.3]}, index=[1, 2, 77])
     rows = align(cat, wide, {1: 114709, 2: 999, 77: 123})
     assert list(rows) == [0, 1, 2]
+
+
+def test_legacy_genre_keys():
+    """Catalogs built before the English genre keys are converted when loaded."""
+    from watchthis.text import english_genres
+
+    assert english_genres(["comedie", "sf", "western"]) == ["comedy", "scifi", "western"]
+    assert english_genres(["comedy"]) == ["comedy"]

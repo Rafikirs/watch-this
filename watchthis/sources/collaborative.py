@@ -1,8 +1,8 @@
-"""Source B : filtrage collaboratif ALS (implicite) appris sur MovieLens.
+"""Collaborative filtering: implicit ALS trained on MovieLens.
 
-Les notes ≥ 3,5 deviennent des préférences implicites, avec une confiance qui
-croît avec la note. Pour un nouvel utilisateur (les films saisis), on calcule
-son vecteur par « fold-in » : un seul pas de moindres carrés, à facteurs films fixés.
+Ratings ≥ 3.5 become implicit preferences, with a confidence that grows with the
+rating. For a new user (the liked titles), the user vector is computed by "fold-in":
+a single least-squares step with the movie factors held fixed.
 """
 from __future__ import annotations
 
@@ -10,13 +10,13 @@ import numpy as np
 import pandas as pd
 import scipy.sparse as sp
 
-ALPHA = 10.0          # confiance = 1 + ALPHA * (note - 3)
-SEED_RATING = 5.0     # un film saisi compte comme un 5/5
-# Les films très notés ont des vecteurs ALS plus longs, donc des scores plus hauts :
-# sans correction, 99 % du top 20 de B fait partie des 10 % de films les plus notés.
-# Diviser par ‖vecteur‖^0,5 double le rappel des films peu connus (4,6 % → 8,8 %
-# au rang 100) pour une perte de rappel global de 4 % (0,368 → 0,353), mesuré sur
-# MovieLens 32M avec 800 utilisateurs mis de côté.
+ALPHA = 10.0          # confidence = 1 + ALPHA * (rating - 3)
+SEED_RATING = 5.0     # a liked movie counts as a 5/5
+# Heavily rated movies have longer ALS vectors, hence higher scores: without a
+# correction, 99% of the top 20 belongs to the 10% most rated movies. Dividing by
+# ‖vector‖^0.5 doubles the recall of lesser-known movies (4.6% → 8.8% at rank 100)
+# for a 4% loss of overall recall (0.368 → 0.353), measured on MovieLens 32M with
+# 800 held-out users.
 POP_DAMPING = 0.5
 
 
@@ -26,11 +26,11 @@ def confidence(r: np.ndarray) -> np.ndarray:
 
 def train(ratings: pd.DataFrame, n_items: int, item_index: dict[int, int],
           factors: int = 64, reg: float = 0.05, iterations: int = 15) -> np.ndarray:
-    """Renvoie les facteurs films (n_items × factors), alignés sur le catalogue.
+    """Return the movie factors (n_items × factors), aligned with the catalog.
 
-    Utilise la bibliothèque `implicit` si elle se charge ; sinon (bibliothèque
-    absente, ou DLL bloquée par Windows Smart App Control) une implémentation
-    numpy équivalente, un peu plus lente.
+    Uses the `implicit` library when it loads; otherwise (missing library, or DLL
+    blocked by Windows Smart App Control) an equivalent, slightly slower numpy
+    implementation.
     """
     pos = ratings[ratings.rating >= 3.5]
     _, uidx = np.unique(pos.user_id.to_numpy(), return_inverse=True)
@@ -39,23 +39,23 @@ def train(ratings: pd.DataFrame, n_items: int, item_index: dict[int, int],
     ui = sp.csr_matrix((conf, (uidx, items)), shape=(int(uidx.max()) + 1, n_items))
     try:
         from implicit.cpu.als import AlternatingLeastSquares
-    except Exception as e:  # ImportError, OSError (DLL bloquée)…
-        print(f"  `implicit` indisponible ({type(e).__name__}) : ALS en numpy.")
+    except Exception as e:  # ImportError, OSError (blocked DLL)…
+        print(f"  `implicit` unavailable ({type(e).__name__}): numpy ALS.")
         return als_numpy(ui, factors=factors, reg=reg, iterations=min(iterations, 10))
 
     from threadpoolctl import threadpool_limits
 
     model = AlternatingLeastSquares(factors=factors, regularization=reg, alpha=1.0,
                                     iterations=iterations, random_state=42)
-    with threadpool_limits(1, "blas"):  # recommandé par implicit
+    with threadpool_limits(1, "blas"):  # recommended by implicit
         model.fit(ui, show_progress=True)
     return np.asarray(model.item_factors, dtype=np.float32)
 
 
 def _solve_side(C: sp.csr_matrix, Y: np.ndarray, reg: float) -> np.ndarray:
-    """Une demi-itération d'ALS implicite (Hu, Koren, Volinsky 2008).
+    """Half an iteration of implicit ALS (Hu, Koren, Volinsky 2008).
 
-    Pour chaque ligne u : (YᵀY + Yᵤᵀ(Cᵤ − I)Yᵤ + λI) xᵤ = Yᵤᵀ cᵤ
+    For each row u: (YᵀY + Yᵤᵀ(Cᵤ − I)Yᵤ + λI) xᵤ = Yᵤᵀ cᵤ
     """
     k = Y.shape[1]
     YtY = Y.T @ Y + reg * np.eye(k, dtype=np.float64)
@@ -80,7 +80,7 @@ def als_numpy(ui: sp.csr_matrix, factors: int = 64, reg: float = 0.05,
     for it in range(iterations):
         X = _solve_side(ui, Y, reg)
         Y = _solve_side(iu, X, reg)
-        print(f"\r  ALS numpy : itération {it + 1}/{iterations}", end="", flush=True)
+        print(f"\r  numpy ALS: iteration {it + 1}/{iterations}", end="", flush=True)
     print()
     return Y
 
@@ -94,7 +94,7 @@ class Collaborative:
         self.known = self._norm > 0
 
     def add_unknown(self) -> None:
-        """Ligne vide pour un film hors MovieLens (l'ALS ne sait rien de lui)."""
+        """Empty row for a movie outside MovieLens (ALS knows nothing about it)."""
         self.Y = np.vstack([self.Y, np.zeros((1, self.Y.shape[1]), dtype=self.Y.dtype)])
         self._norm = np.append(self._norm, 0.0)
         self.known = np.append(self.known, False)

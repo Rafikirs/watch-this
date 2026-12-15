@@ -1,12 +1,12 @@
-"""« Collaboratif » des séries : graphe des séries liées.
+"""TV show "collaborative" part: a graph of related shows.
 
-Pas de base publique de notes de séries assez grande : on s'appuie sur les listes
-de séries liées.
-  - Trakt : calculées d'après ce que regardent ses utilisateurs (poids 1) ;
-  - TMDB « recommendations » : d'après l'activité de ses utilisateurs (poids 0,5).
-Plus une série est haut dans la liste, plus le lien compte. Le graphe est rendu à
-moitié symétrique (si A mène à B, B mène un peu à A), et on ajoute les liens à
-deux pas (amis d'amis) avec un poids plus faible, pour départager plus de séries.
+There is no large enough public dataset of TV show ratings, so we rely on lists of
+related shows:
+  - Trakt: computed from what its users watch (weight 1);
+  - TMDB "recommendations": from its users' activity (weight 0.5).
+The higher a show is in a list, the more the link counts. The graph is made half
+symmetric (if A leads to B, B leads a little to A), and two-step links (friends of
+friends) are added with a lower weight, to separate more shows.
 """
 from __future__ import annotations
 
@@ -42,7 +42,7 @@ class Links:
         self.has = np.asarray(self.L.getnnz(axis=1)) > 0
 
     def add_unknown(self, lists: list[tuple[list[int], float]], index: dict[int, int]) -> None:
-        """Ajoute une série saisie hors catalogue, avec ses propres listes de séries liées."""
+        """Add a show entered from outside the catalog, with its own lists of related shows."""
         n = self.L.shape[0]
         row = np.zeros(n + 1, dtype=np.float32)
         for lst, w in lists:

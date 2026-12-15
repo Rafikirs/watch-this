@@ -1,14 +1,14 @@
-"""Vecteurs de style des séries, dans l'espace des étiquettes du Tag Genome.
+"""TV show style vectors, in the Tag Genome tag space.
 
-Il n'existe pas de Tag Genome pour les séries. On apprend donc, sur les films que
-le genome couvre, à passer de ce qu'on sait d'un titre à ses scores d'étiquettes :
-  - son contenu : embedding du synopsis, genres, mots-clés TMDB (comme pour les films
-    récents du mode films) ;
-  - ses avis TMDB, quand il y en a : leur embedding moyen, et la fréquence de chaque
-    étiquette du genome dans leur texte (« dark », « funny », « slow paced »…). C'est
-    l'idée du Tag Genome d'origine, construit en partie à partir des avis.
-Puis on applique ces modèles aux séries. Le résultat est enregistré au même format
-que les vecteurs des films, et se lit avec la même classe (sources.style.Style).
+There is no Tag Genome for TV shows. So, on the movies the genome covers, we learn to
+go from what we know about a title to its tag scores:
+  - its content: synopsis embedding, genres, TMDB keywords (as for recent movies in
+    the movie mode);
+  - its TMDB reviews, when there are some: their mean embedding, and how often each
+    genome tag appears in their text ("dark", "funny", "slow paced"…). This is the
+    idea of the original Tag Genome, partly built from reviews.
+These models are then applied to the shows. The result is saved in the same format as
+the movie vectors and read with the same class (sources.style.Style).
 """
 from __future__ import annotations
 
@@ -36,7 +36,7 @@ def review_chunks(reviews: list[str]) -> list[str]:
 
 
 def review_embeddings(embedder, reviews: list[list[str]], dim: int) -> np.ndarray:
-    """Embedding moyen des avis de chaque titre (zéros sans avis)."""
+    """Mean review embedding of each title (zeros without reviews)."""
     chunks, owner = [], []
     for i, rv in enumerate(reviews):
         for c in review_chunks(rv):
@@ -53,7 +53,7 @@ def review_embeddings(embedder, reviews: list[list[str]], dim: int) -> np.ndarra
 
 
 class TagCounter:
-    """Fréquence des étiquettes du genome dans le texte des avis (n-grammes de 1 à 3 mots)."""
+    """Frequency of the genome tags in the review text (1 to 3-word n-grams)."""
 
     def __init__(self, tags: list[str]):
         self.index: dict[str, list[int]] = {}
@@ -83,7 +83,7 @@ def _review_features(R: np.ndarray, T: np.ndarray) -> np.ndarray:
 
 def train(film_cat: pd.DataFrame, film_emb: np.ndarray, film_style: dict, film_reviews: list[list[str]],
           embedder) -> tuple[dict, dict]:
-    """Modèles « contenu seul » et « contenu + avis », appris sur les films mesurés."""
+    """"Content only" and "content + reviews" models, learnt on the measured movies."""
     tags = list(film_style["tags"])
     S = film_style["S"].astype(np.float32)
     measured = film_style["measured"].astype(bool)
@@ -104,7 +104,7 @@ def train(film_cat: pd.DataFrame, film_emb: np.ndarray, film_style: dict, film_r
         T = counter([film_reviews[i] for i in idx])
         Xr = np.hstack([Xc[idx], _review_features(R, T)])
         (Wr, mxr, myr), lam_r, q_r = fit_ridge(Xr, S[idx])
-        # même films, contenu seul, pour comparer à armes égales
+        # same movies, content only, for a fair comparison
         _, _, q_c_same = fit_ridge(Xc[idx], S[idx])
         model_r = (Wr, mxr, myr)
         report.update(reviews_corr=round(q_r, 3), content_corr_same_films=round(q_c_same, 3))
@@ -129,7 +129,7 @@ def predict(models: dict, emb: np.ndarray, genres: list, keywords: list, reviews
 
 
 def save(path, S: np.ndarray, models: dict) -> None:
-    """Même format que les vecteurs de style des films (lisible par sources.style.Style)."""
+    """Same format as the movie style vectors (readable by sources.style.Style)."""
     Wc, mxc, myc = models["content"]
     np.savez_compressed(path, S=S.astype(np.float16), measured=np.zeros(len(S), dtype=bool),
                         tags=np.array(models["tags"]),

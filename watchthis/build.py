@@ -1,12 +1,12 @@
-"""Construction des données et modèles, en une commande.
+"""Builds the data and models, in one command.
 
-    python -m watchthis.build all                 # MovieLens 32M + TMDB si clé
-    python -m watchthis.build all --dataset small # version rapide (~9 000 films, 100 000 notes)
-    python -m watchthis.build all --synthetic     # données inventées, sans réseau
-    python -m watchthis.build style               # ne refaire qu'une étape
+    python -m watchthis.build all                 # MovieLens 32M + TMDB if a key is set
+    python -m watchthis.build all --dataset small # quick version (~9,000 movies, 100,000 ratings)
+    python -m watchthis.build all --synthetic     # made-up data, no network
+    python -m watchthis.build style               # run a single step
 
-L'étape style télécharge le Tag Genome 2021 de MovieLens (1,8 Go, une seule fois)
-et n'en garde que scores/glmer.csv et raw/metadata.json, dans data/raw.
+The style step downloads the MovieLens Tag Genome 2021 (1.8 GB, once) and keeps
+only scores/glmer.csv and raw/metadata.json, in data/raw.
 """
 from __future__ import annotations
 
@@ -40,15 +40,15 @@ def step_catalog(args) -> None:
         if args.tmdb_extra and api_key():
             from .data.tmdb import recent_extras
 
-            # MovieLens s'arrête à sa date de publication : on complète avec les films TMDB récents.
+            # MovieLens stops at its release date: add recent TMDB movies.
             after = int(cat.year.max()) - 1
             extra = recent_extras(after, args.tmdb_extra, exclude=set(cat.tmdb_id.dropna().astype(int)))
             if len(extra):
-                # mettre le nombre de votes TMDB à l'échelle des notes MovieLens des films récents
+                # scale TMDB vote counts to the MovieLens rating counts of recent movies
                 ref = cat.n_ratings[cat.year >= after - 4].quantile(0.9)
                 scale = ref / max(extra.n_ratings.quantile(0.9), 1)
                 extra["n_ratings"] = np.maximum((extra.n_ratings * scale).round(), 1).astype(int)
-            print(f"+ {len(extra)} films TMDB sortis depuis {after} (recommandables, sans notes MovieLens).")
+            print(f"+ {len(extra)} TMDB movies released since {after} (recommendable, no MovieLens ratings).")
             cat = pd.concat([cat, extra], ignore_index=True)
     m = 50 if not args.synthetic else 5
     gmean = float(ratings.rating.mean())
@@ -58,8 +58,8 @@ def step_catalog(args) -> None:
     config.MODEL_DIR.mkdir(parents=True, exist_ok=True)
     cat.reset_index(drop=True).to_pickle(config.CATALOG_PATH)
     ratings.to_pickle(config.RATINGS_PATH)
-    print(f"Catalogue : {len(cat)} films, {len(ratings)} notes, "
-          f"{int(cat.get('enriched', pd.Series([False])).sum())} enrichis par TMDB.")
+    print(f"Catalog: {len(cat)} movies, {len(ratings)} ratings, "
+          f"{int(cat.get('enriched', pd.Series([False])).sum())} enriched by TMDB.")
 
 
 def step_embed(args) -> None:
@@ -67,7 +67,7 @@ def step_embed(args) -> None:
 
     cat = pd.read_pickle(config.CATALOG_PATH)
     emb = build_embeddings(cat, backend="lsa" if args.synthetic else args.embedder)
-    print(f"Embeddings : {emb.shape}")
+    print(f"Embeddings: {emb.shape}")
 
 
 def _heldout_users(ratings: pd.DataFrame, seed: int = 0) -> np.ndarray:
@@ -86,7 +86,7 @@ def step_als(args) -> None:
     train_r = ratings[~ratings.user_id.isin(held)]
     index = {int(m): i for i, m in enumerate(cat.movie_id)}
     factors = 32 if args.synthetic else args.factors
-    print(f"ALS sur {train_r.user_id.nunique()} utilisateurs ({len(held)} mis de côté pour la vérification) …")
+    print(f"ALS on {train_r.user_id.nunique()} users ({len(held)} held out for evaluation)…")
     Y = train(train_r, len(cat), index, factors=factors)
     np.savez(config.ALS_PATH, item_factors=Y, heldout_users=held)
 
@@ -113,11 +113,12 @@ def step_style(args) -> None:
     state = build(cat, emb, als, path, meta)
     save(state, config.STYLE_PATH)
     r = state["report"]
-    print(f"Style : {r['tags']} étiquettes ({r['person_tags_removed']} noms de personnes et {r['judgement_tags_removed']} jugements retirés), "
-          f"{r['measured']} films mesurés, {r['predicted_with_als']} estimés avec leurs notes, "
-          f"{r['predicted_content_only']} estimés depuis leur contenu seul.")
-    print(f"Qualité de l'estimation (corrélation avec le profil mesuré, films mis de côté) : "
-          f"contenu seul {r['content_corr']}, contenu + notes {r.get('als_corr', '-')}")
+    print(f"Style: {r['tags']} tags ({r['person_tags_removed']} people's names and "
+          f"{r['judgement_tags_removed']} judgements removed), {r['measured']} movies measured, "
+          f"{r['predicted_with_als']} estimated with their ratings, "
+          f"{r['predicted_content_only']} estimated from their content only.")
+    print(f"Estimation quality (correlation with the measured profile, held-out movies): "
+          f"content only {r['content_corr']}, content + ratings {r.get('als_corr', '-')}")
     config.METRICS_PATH.write_text(json.dumps({"style": r}, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
@@ -140,13 +141,13 @@ def main(argv=None) -> None:
     p.add_argument("step", choices=["all", *STEPS])
     p.add_argument("--dataset", choices=["small", "32m"], default="32m")
     p.add_argument("--min-ratings", type=int, default=None,
-                   help="garder les films avec au moins N notes (défaut : 50 pour 32m, 5 pour small)")
-    p.add_argument("--synthetic", action="store_true", help="données inventées, pour tester sans réseau")
+                   help="keep movies with at least N ratings (default: 50 for 32m, 5 for small)")
+    p.add_argument("--synthetic", action="store_true", help="made-up data, to test without network")
     p.add_argument("--embedder", choices=["auto", "fastembed", "lsa"], default="auto")
     p.add_argument("--factors", type=int, default=64)
     p.add_argument("--tmdb-extra", type=int, default=3000,
-                   help="films TMDB récents à ajouter au catalogue (0 pour aucun ; clé TMDB requise)")
-    p.add_argument("--eval-users", type=int, default=400, help="utilisateurs mis de côté pour la vérification")
+                   help="recent TMDB movies to add to the catalog (0 for none; TMDB key required)")
+    p.add_argument("--eval-users", type=int, default=400, help="held-out users for the evaluation")
     args = p.parse_args(argv)
     steps = STEPS if args.step == "all" else [args.step]
     for s in steps:

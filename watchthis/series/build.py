@@ -1,12 +1,12 @@
-"""Construction des données du mode séries (le mode films doit être construit avant).
+"""Builds the TV show data (the movie mode must be built first).
 
-    python -m watchthis.series.build all            # tout
-    python -m watchthis.series.build all --n 3000   # moins de séries
-    python -m watchthis.series.build style          # une seule étape
+    python -m watchthis.series.build all            # everything
+    python -m watchthis.series.build all --n 3000   # fewer shows
+    python -m watchthis.series.build style          # a single step
 
-Étapes : catalog (séries TMDB les plus votées), embed (embeddings des synopsis),
-style (vecteurs de style appris sur les films du Tag Genome, à partir du contenu et
-des avis), links (séries liées Trakt + TMDB).
+Steps: catalog (most voted TMDB shows), embed (synopsis embeddings), style (style
+vectors learnt on the Tag Genome movies, from content and reviews), links (related
+shows from Trakt + TMDB).
 """
 from __future__ import annotations
 
@@ -27,12 +27,12 @@ def step_catalog(args) -> None:
     from . import tmdb_tv
 
     ids = tmdb_tv.discover(args.n)
-    print(f"{len(ids)} séries retenues (les plus votées sur TMDB).")
+    print(f"{len(ids)} shows selected (most voted on TMDB).")
     tmdb_tv.fetch_series(ids)
     cat = tmdb_tv.load_catalog(ids)
     paths.SERIES_DIR.mkdir(parents=True, exist_ok=True)
     cat.to_pickle(paths.CATALOG_PATH)
-    print(f"Catalogue séries : {len(cat)} séries, {int((cat.reviews.map(len) > 0).sum())} avec des avis TMDB.")
+    print(f"TV show catalog: {len(cat)} shows, {int((cat.reviews.map(len) > 0).sum())} with TMDB reviews.")
 
 
 def step_embed(args) -> None:
@@ -41,7 +41,7 @@ def step_embed(args) -> None:
     cat = pd.read_pickle(paths.CATALOG_PATH)
     emb = load_embedder().encode([movie_text(r) for _, r in cat.iterrows()])
     np.save(paths.EMB_PATH, emb.astype(np.float32))
-    print(f"Embeddings séries : {emb.shape}")
+    print(f"TV show embeddings: {emb.shape}")
 
 
 def step_style(args) -> None:
@@ -49,7 +49,7 @@ def step_style(args) -> None:
     from . import style, tmdb_tv
 
     if not config.STYLE_PATH.exists():
-        raise SystemExit("Vecteurs de style des films absents : lance d'abord `python -m watchthis.build all`.")
+        raise SystemExit("Movie style vectors missing: run `python -m watchthis.build all` first.")
     film_cat = pd.read_pickle(config.CATALOG_PATH)
     film_emb = np.load(config.EMB_PATH)
     z = np.load(config.STYLE_PATH, allow_pickle=True)
@@ -67,11 +67,11 @@ def step_style(args) -> None:
     style.save(paths.STYLE_PATH, S, models)
     report["series"] = len(cat)
     report["series_with_reviews"] = int((cat.reviews.map(len) > 0).sum())
-    print(f"Style des séries : appris sur {report['films_measured']} films du Tag Genome "
-          f"({report['films_with_reviews']} avec des avis).")
-    print(f"Qualité (corrélation avec le vrai profil, films mis de côté) : contenu seul "
+    print(f"TV show style: learnt on {report['films_measured']} Tag Genome movies "
+          f"({report['films_with_reviews']} with reviews).")
+    print(f"Quality (correlation with the true profile, held-out movies): content only "
           f"{report.get('content_corr_same_films', report['content_corr'])}, "
-          f"contenu + avis {report.get('reviews_corr', '-')}")
+          f"content + reviews {report.get('reviews_corr', '-')}")
     _write_metrics({"style": report})
 
 
@@ -87,8 +87,8 @@ def step_links(args) -> None:
     linked = np.asarray(L.getnnz(axis=1)) > 0
     rep = {"series": len(cat), "with_trakt": int(sum(x is not None and len(x) > 0 for x in trakt_lists)),
            "linked": int(linked.sum()), "links": int(L.nnz)}
-    print(f"Séries liées : {rep['with_trakt']} séries avec Trakt, {rep['linked']} reliées à au moins une "
-          f"autre, {rep['links']} liens.")
+    print(f"Related shows: {rep['with_trakt']} shows with Trakt, {rep['linked']} linked to at least one "
+          f"other, {rep['links']} links.")
     _write_metrics({"links": rep})
 
 
@@ -101,12 +101,12 @@ def _write_metrics(update: dict) -> None:
 def main(argv=None) -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("step", choices=["all", *STEPS])
-    p.add_argument("--n", type=int, default=5000, help="nombre de séries au catalogue (les plus votées)")
-    p.add_argument("--synthetic", action="store_true", help="tests : pas de téléchargement d'avis")
+    p.add_argument("--n", type=int, default=5000, help="number of shows in the catalog (most voted)")
+    p.add_argument("--synthetic", action="store_true", help="tests: no review download")
     args = p.parse_args(argv)
     for s in STEPS if args.step == "all" else [args.step]:
         t0 = time.time()
-        print(f"\n=== séries : {s} ===")
+        print(f"\n=== TV shows: {s} ===")
         globals()[f"step_{s}"](args)
         print(f"({time.time() - t0:.0f} s)")
 

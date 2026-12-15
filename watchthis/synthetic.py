@@ -1,6 +1,6 @@
-"""Petit jeu de données synthétique : pour les tests et pour essayer le site
-sans rien télécharger (`python -m watchthis.build all --synthetic`).
-Les films et notes sont inventés ; seule la structure imite MovieLens + TMDB.
+"""Small synthetic dataset: for the tests and to try the site without downloading
+anything (`python -m watchthis.build all --synthetic`). Movies and ratings are made
+up; only the structure mimics MovieLens + TMDB.
 """
 from __future__ import annotations
 
@@ -8,14 +8,14 @@ import numpy as np
 import pandas as pd
 
 THEMES = [
-    ("comedie", ["comedie"], ["absurde", "loufoque", "road trip", "amitié", "dîner", "quiproquo"], "fr"),
-    ("romcom", ["comedie", "romance"], ["mariage", "rencontre", "amour", "paris", "rendez-vous"], "en"),
-    ("horreur", ["horreur", "thriller"], ["fantôme", "maison hantée", "possession", "sang", "nuit"], "en"),
-    ("sf", ["sf", "drame"], ["espace", "astronaute", "temps", "planète", "intelligence artificielle"], "en"),
-    ("polar", ["crime", "thriller"], ["braquage", "police", "mafia", "enquête", "vengeance"], "ko"),
-    ("animation", ["animation", "famille"], ["magie", "esprit", "forêt", "dragon", "voyage"], "ja"),
-    ("western", ["western"], ["désert", "shérif", "duel", "chevaux", "or"], "en"),
-    ("drame", ["drame"], ["famille", "deuil", "guerre", "souvenir", "exil"], "fr"),
+    ("comedy", ["comedy"], ["absurd", "zany", "road trip", "friendship", "dinner", "mix-up"], "fr"),
+    ("romcom", ["comedy", "romance"], ["wedding", "meeting", "love", "paris", "date"], "en"),
+    ("horror", ["horror", "thriller"], ["ghost", "haunted house", "possession", "blood", "night"], "en"),
+    ("scifi", ["scifi", "drama"], ["space", "astronaut", "time", "planet", "artificial intelligence"], "en"),
+    ("crime", ["crime", "thriller"], ["heist", "police", "mafia", "investigation", "revenge"], "ko"),
+    ("animation", ["animation", "family"], ["magic", "spirit", "forest", "dragon", "journey"], "ja"),
+    ("western", ["western"], ["desert", "sheriff", "duel", "horses", "gold"], "en"),
+    ("drama", ["drama"], ["family", "grief", "war", "memory", "exile"], "fr"),
 ]
 
 
@@ -26,20 +26,20 @@ def make(n_movies: int = 480, n_users: int = 400, seed: int = 0) -> tuple[pd.Dat
         t = i % len(THEMES)
         name, genres, kws, lang = THEMES[t]
         k = list(rng.choice(kws, size=3, replace=False))
-        director = f"Réalisateur {name.title()} {rng.integers(0, 6)}"
-        cast = [f"Acteur {name} {rng.integers(0, 15)}" for _ in range(4)]
+        director = f"Director {name.title()} {rng.integers(0, 6)}"
+        cast = [f"Actor {name} {rng.integers(0, 15)}" for _ in range(4)]
         year = int(rng.integers(1950, 2025))
         runtime = int(np.clip(rng.normal(150 if t in (3, 6) else 95, 15), 70, 200))
         rows.append({
             "movie_id": i + 1,
-            "title": f"{name.title()} n°{i + 1}",
+            "title": f"{name.title()} No. {i + 1}",
             "alt_titles": [],
             "year": float(year),
             "genres": sorted(genres),
             "tmdb_id": float(10000 + i),
             "imdb_id": "",
             "tags": [],
-            "overview": f"Un film {name} : {', '.join(k)}.",
+            "overview": f"A {name} movie: {', '.join(k)}.",
             "overview_fr": "",
             "title_fr": "",
             "original_title": "",
@@ -83,9 +83,9 @@ STYLE_TAGS = [
 
 
 def genome(cat: pd.DataFrame, coverage: float = 0.8, seed: int = 0) -> pd.DataFrame:
-    """Faux Tag Genome (tag, item_id, score) : chaque thème a ses étiquettes de style.
+    """Fake Tag Genome (tag, item_id, score): each theme has its own style tags.
 
-    Une étiquette porte le nom d'un réalisateur, pour vérifier qu'on la retire.
+    One tag is a director's name, to check that it gets removed.
     """
     rng = np.random.default_rng(seed)
     tags = [t for ts in STYLE_TAGS for t in ts] + ["good soundtrack", "twist ending", cat.directors[0][0].lower()]

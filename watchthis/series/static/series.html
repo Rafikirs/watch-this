@@ -1,25 +1,25 @@
 <!doctype html>
-<html lang="fr">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>watch-this · séries</title>
+  <title>watch-this · TV shows</title>
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
   <main>
     <header>
-      <h1>watch<span>-</span>this <small class="mode">séries</small></h1>
-      <p class="tagline">Donne des séries que tu as aimées : on te propose des séries du même style. <a href="/">Films →</a></p>
+      <h1>watch<span>-</span>this <small class="mode">TV shows</small></h1>
+      <p class="tagline">Enter TV shows you liked and get shows in the same style. <a href="/">Movies →</a></p>
     </header>
 
     <form id="form" autocomplete="off">
       <div class="block">
-        <span class="label">Des séries que tu as aimées</span>
+        <span class="label">TV shows you liked</span>
         <div id="slots"></div>
       </div>
 
-      <button type="submit" id="go">Trouver des séries</button>
+      <button type="submit" id="go">Find shows</button>
       <p id="warning" class="warning" hidden></p>
     </form>
 
@@ -29,14 +29,14 @@
   </main>
 
   <footer>
-    Données : <a href="https://movielens.org" target="_blank" rel="noopener">MovieLens</a> ·
-    Ce produit utilise l'API TMDB mais n'est ni approuvé ni certifié par
+    Data: <a href="https://movielens.org" target="_blank" rel="noopener">MovieLens</a>, <a href="https://trakt.tv" target="_blank" rel="noopener">Trakt</a> ·
+    This product uses the TMDB API but is not endorsed or certified by
     <a href="https://www.themoviedb.org" target="_blank" rel="noopener">TMDB</a>.
   </footer>
 
   <template id="slot-empty">
     <div class="slot empty">
-      <input type="text" placeholder="Titre d'une série…" aria-label="Série aimée">
+      <input type="text" placeholder="Show title…" aria-label="Liked show">
       <ul class="suggestions" role="listbox" hidden></ul>
     </div>
   </template>

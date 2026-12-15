@@ -1,19 +1,18 @@
-"""Ressemblance de style à partir du Tag Genome de MovieLens.
+"""Style similarity from the MovieLens Tag Genome.
 
-Le Tag Genome 2021 donne, pour environ 9 700 films, un score de 0 à 1 sur
-1 084 étiquettes (« feel-good », « atmospheric », « dark », « quirky »,
-« twist ending »…). Chaque film devient un vecteur de style, et deux films se
-ressemblent si leurs vecteurs (centrés) sont proches au sens du cosinus.
+The Tag Genome 2021 scores about 9,700 movies from 0 to 1 on 1,084 tags
+("feel-good", "atmospheric", "dark", "quirky", "twist ending"…). Every movie becomes
+a style vector, and two movies are alike when their (centred) vectors are close in
+cosine terms.
 
-Les étiquettes qui sont des noms de personnes (« tom hanks », « quentin
-tarantino ») sont retirées : réalisateurs et acteurs ne doivent pas décider de
-la ressemblance.
+Tags that are people's names ("tom hanks", "quentin tarantino") are removed:
+directors and actors must not decide similarity. So are tags that judge the movie
+rather than describe it ("masterpiece", "70mm", "oscar…").
 
-Pour les films que le genome ne couvre pas (films récents, films TMDB, films
-saisis à la volée), on estime leur vecteur par régression ridge à partir de ce
-qu'on sait d'eux :
-  - contenu : embedding du synopsis, genres, mots-clés TMDB ;
-  - et, s'ils ont des notes MovieLens, leurs facteurs ALS.
+For movies the genome does not cover (recent movies, TMDB movies, movies entered
+on the fly), the vector is estimated by ridge regression from what we know:
+  - content: synopsis embedding, genres, TMDB keywords;
+  - and, when they have MovieLens ratings, their ALS factors.
 """
 from __future__ import annotations
 
@@ -25,21 +24,24 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from ..text import GENRE_LABELS, norm
+from ..text import LEGACY_GENRES, norm
 
-GENRES = sorted(GENRE_LABELS)
-MIN_KW_DF = 5          # mots-clés gardés : présents dans au moins 5 films
+# Genre order of the one-hot block. It is part of the saved models (Wc): keep it as is.
+GENRES = ["action", "animation", "adventure", "comedy", "crime", "documentary", "drama", "family",
+          "fantasy", "film-noir", "war", "history", "horror", "musical", "mystery", "romance", "scifi",
+          "thriller", "western"]
+MIN_KW_DF = 5          # keywords kept: present in at least 5 movies
 MAX_KW = 4000
 RIDGE_LAMBDAS = (1.0, 3.0, 10.0, 30.0, 100.0)
-PREDICTED_TRUST = 0.9  # un vecteur estimé compte un peu moins qu'un vecteur mesuré
-# Étiquettes d'un seul mot qui désignent une personne (les noms complets sont repérés seuls ;
-# un seul mot comme « mars » ou « dragon » serait trop ambigu).
+PREDICTED_TRUST = 0.9  # an estimated vector counts a bit less than a measured one
+# Tags that name a person in a single word or as a nickname (full names are found
+# automatically; a single word such as "mars" or "dragon" would be too ambiguous).
 SINGLE_NAME_TAGS = {"almodovar", "arnold", "gilliam", "hitchcock", "kubrick", "kurosawa", "lynch",
                     "miyazaki", "shakespeare", "spielberg", "tarantino", "coen bros", "coen brothers",
                     "depp & burton", "francis ford copolla", "sophia coppola", "jay and silent bob",
                     "view askew"}
-# Étiquettes qui jugent le film (qualité, prix, classements) ou parlent de la série,
-# pas de son style : elles rapprochaient Alien de Die Hard (« 70mm », « masterpiece »).
+# Tags that judge the movie (quality, awards, rankings) or talk about the franchise,
+# not its style: they brought Alien close to Die Hard ("70mm", "masterpiece").
 NOT_STYLE_PREFIXES = ("oscar", "author:", "afi 100", "saturn award")
 NOT_STYLE_TAGS = {
     "3d", "70mm", "amazing cinematography", "amazing photography", "awesome", "awesome soundtrack",
@@ -60,22 +62,22 @@ NOT_STYLE_TAGS = {
 }
 
 
-# ---------------------------------------------------------------- lecture du genome
+# ---------------------------------------------------------------- reading the genome
 def find_genome(raw_dir: Path) -> Path | None:
-    """Chemin de scores/glmer.csv sous data/raw (où que l'archive l'ait extrait)."""
+    """Path of scores/glmer.csv under data/raw (wherever the archive put it)."""
     hits = sorted(raw_dir.glob("**/glmer.csv")) if raw_dir.exists() else []
     return hits[0] if hits else None
 
 
 def read_genome(path: Path) -> tuple[pd.DataFrame, list[str]]:
-    """Tableau films × étiquettes (index = item_id MovieLens) et noms d'étiquettes."""
+    """Movies × tags table (index = MovieLens item_id) and tag names."""
     df = pd.read_csv(path, dtype={"tag": str, "item_id": np.int64, "score": np.float32})
     wide = df.pivot(index="item_id", columns="tag", values="score").fillna(0.0).astype(np.float32)
     return wide, list(wide.columns)
 
 
 def read_imdb_map(path: Path | None) -> dict[int, int]:
-    """item_id -> imdbId (numérique) à partir de raw/metadata.json, s'il est là."""
+    """item_id -> numeric imdbId from raw/metadata.json, when present."""
     if path is None or not path.exists():
         return {}
     out = {}
@@ -90,7 +92,7 @@ def read_imdb_map(path: Path | None) -> dict[int, int]:
 
 
 def person_tags(tags: list[str], cat: pd.DataFrame) -> set[str]:
-    """Étiquettes qui sont des noms de réalisateurs, scénaristes ou acteurs du catalogue."""
+    """Tags that are names of directors, writers or actors of the catalog."""
     names: set[str] = set()
     for col in ("directors", "writers", "cast"):
         if col in cat:
@@ -100,7 +102,7 @@ def person_tags(tags: list[str], cat: pd.DataFrame) -> set[str]:
 
 
 def align(cat: pd.DataFrame, wide: pd.DataFrame, imdb_map: dict[int, int]) -> np.ndarray:
-    """Pour chaque film du catalogue, la ligne du genome (ou -1)."""
+    """For each catalog movie, its genome row (or -1)."""
     row_of = {int(i): r for r, i in enumerate(wide.index)}
     by_imdb = {}
     if imdb_map:
@@ -122,9 +124,9 @@ def _imdb_int(x) -> int:
     return int(s) if s else 0
 
 
-# ---------------------------------------------------------------- variables d'estimation
+# ---------------------------------------------------------------- estimation features
 class Features:
-    """Variables de contenu d'un film : embedding, genres, mots-clés (sac de mots)."""
+    """Content features of a title: embedding, genres, keywords (bag of words)."""
 
     def __init__(self, keywords: list[str]):
         self.keywords = keywords
@@ -142,6 +144,7 @@ class Features:
         K = np.zeros((n, len(self.keywords)), dtype=np.float32)
         for r, (gs, kws) in enumerate(zip(genres, keywords)):
             for g in gs:
+                g = LEGACY_GENRES.get(g, g)
                 if g in GENRES:
                     G[r, GENRES.index(g)] = 1.0
             hits = [self.kw_index[k] for k in kws if k in self.kw_index]
@@ -151,7 +154,7 @@ class Features:
 
 
 def ridge(X: np.ndarray, Y: np.ndarray, lam: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Régression ridge multi-sorties : renvoie (W, moyenne de X, moyenne de Y)."""
+    """Multi-output ridge regression: returns (W, mean of X, mean of Y)."""
     mx, my = X.mean(0), Y.mean(0)
     Xc, Yc = (X - mx).astype(np.float64), (Y - my).astype(np.float64)
     A = Xc.T @ Xc + lam * np.eye(X.shape[1])
@@ -160,7 +163,7 @@ def ridge(X: np.ndarray, Y: np.ndarray, lam: float) -> tuple[np.ndarray, np.ndar
 
 
 def fit_ridge(X: np.ndarray, Y: np.ndarray, seed: int = 0) -> tuple[tuple, float, float]:
-    """Choisit λ sur 20 % des films mis de côté ; renvoie le modèle refait sur tout, λ et la qualité."""
+    """Pick λ on 20% held-out movies; return the model refitted on everything, λ and the quality."""
     rng = np.random.default_rng(seed)
     perm = rng.permutation(len(X))
     cut = int(len(X) * 0.8)
@@ -175,7 +178,7 @@ def fit_ridge(X: np.ndarray, Y: np.ndarray, seed: int = 0) -> tuple[tuple, float
 
 
 def profile_corr(P: np.ndarray, Y: np.ndarray) -> float:
-    """Corrélation moyenne, film par film, entre profil estimé et profil mesuré (centrés)."""
+    """Mean per-movie correlation between estimated and measured (centred) profiles."""
     mu = Y.mean(0)
     a, b = P - mu, Y - mu
     num = (a * b).sum(1)
@@ -236,7 +239,7 @@ def save(state: dict, path: Path) -> None:
                         mxc=state["mxc"], myc=state["myc"])
 
 
-# ---------------------------------------------------------------- utilisation
+# ---------------------------------------------------------------- use
 class Style:
     def __init__(self, S: np.ndarray, measured: np.ndarray, tags: list[str], features: Features,
                  Wc: np.ndarray, mxc: np.ndarray, myc: np.ndarray):
@@ -260,7 +263,7 @@ class Style:
         self.trust = np.where(self.measured, 1.0, PREDICTED_TRUST).astype(np.float32)
 
     def add_film(self, emb: np.ndarray, genres: list, keywords: list) -> None:
-        """Film saisi hors catalogue : vecteur de style estimé depuis son contenu."""
+        """Title entered from outside the catalog: style vector estimated from its content."""
         x = self.features.content(emb[None, :], [genres], [keywords])
         s = np.clip((x - self.mxc) @ self.Wc + self.myc, 0.0, 1.0)
         self.S = np.vstack([self.S, s.astype(np.float32)])
@@ -270,11 +273,11 @@ class Style:
         self.trust = np.append(self.trust, PREDICTED_TRUST).astype(np.float32)
 
     def similarity(self, seed: int) -> np.ndarray:
-        """Cosinus de style entre un film saisi et tous les films (un peu réduit si estimé)."""
+        """Style cosine between a liked title and all titles (slightly reduced when estimated)."""
         return (self.V @ self.V[seed]) * self.trust
 
     def shared_tags(self, a: int, b: int, k: int = 3) -> list[str]:
-        """Étiquettes les plus marquées à la fois chez a et chez b (pour expliquer)."""
+        """Tags most present in both a and b (to explain a recommendation)."""
         both = np.minimum(self.S[a], self.S[b]) - self.mean
         top = np.argsort(-both)[:k]
         return [self.tags[t] for t in top if both[t] > 0.1]

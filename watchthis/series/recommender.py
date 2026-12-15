@@ -1,12 +1,12 @@
-"""Recommandations de séries à partir des séries aimées.
+"""TV show recommendations from liked shows.
 
-Même principe que pour les films (voir watchthis/recommender.py), avec :
-  - le style : vecteurs estimés dans l'espace du Tag Genome (series/style.py) ;
-  - le « collaboratif » : le graphe des séries liées Trakt + TMDB (series/links.py).
-Pour chaque série saisie : filtre de style (STYLE_POOL plus proches, cosinus
-≥ MIN_STYLE), puis note = W_LINKS × rang dans le graphe + W_STYLE × rang de style
-+ W_QUALITY × rang de note moyenne + W_PEOPLE × mêmes créateurs / acteurs
-− pénalité d'époque. Plusieurs séries : alternance, bonus si plusieurs graines.
+Same principle as for movies (see watchthis/recommender.py), with:
+  - style: estimated vectors in the Tag Genome space (series/style.py);
+  - the "collaborative" part: the graph of related shows from Trakt + TMDB (series/links.py).
+For each liked show: style filter (STYLE_POOL closest, cosine ≥ MIN_STYLE), then
+score = W_LINKS × graph rank + W_STYLE × style rank + W_QUALITY × mean rating rank
++ W_PEOPLE × same creators / actors − era penalty. Several shows: they take turns,
+with a bonus for shows kept by several seeds.
 """
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ from ..recommender import _pct, mix_known
 from ..sources.style import Style
 from . import paths
 from .links import Links, load as load_links
+from ..text import english_genres
 
 STYLE_POOL = 150
 MIN_STYLE = 0.15
@@ -30,8 +31,8 @@ ERA_WEIGHT = 0.20
 ERA_FREE_YEARS = 10
 ERA_FULL_YEARS = 20
 MULTI_BONUS = 0.15
-UNLINKED = 0.2          # rang « collaboratif » d'une série sans lien avec la graine
-KNOWN_QUANTILE = 0.80   # « connue » = parmi les 20 % de séries les plus votées
+UNLINKED = 0.2          # "collaborative" rank of a show with no link to the seed
+KNOWN_QUANTILE = 0.80   # "known" = among the 20% most voted shows
 
 
 class SeriesRecommender:
@@ -50,8 +51,9 @@ class SeriesRecommender:
         from ..embed import load_embedder
 
         if not paths.STYLE_PATH.exists():
-            raise FileNotFoundError("Données séries absentes : lance `python -m watchthis.series.build all`.")
+            raise FileNotFoundError("TV show data missing: run `python -m watchthis.series.build all`.")
         cat = pd.read_pickle(paths.CATALOG_PATH)
+        cat["genres"] = cat.genres.map(english_genres)  # catalogs built before the English keys
         return cls(cat, load_embedder(), Style.load(paths.STYLE_PATH), load_links(paths.LINKS_PATH))
 
     def _index(self) -> None:
@@ -69,7 +71,7 @@ class SeriesRecommender:
         self.known = n >= self.known_threshold
 
     def add_seed(self, tmdb_id: int) -> int | None:
-        """Série saisie absente du catalogue : style estimé depuis son contenu, liens TMDB/Trakt."""
+        """Show entered from outside the catalog: style estimated from its content, TMDB/Trakt links."""
         if tmdb_id in self.tmdb_to_idx:
             return self.tmdb_to_idx[tmdb_id]
         from ..embed import movie_text
@@ -79,7 +81,7 @@ class SeriesRecommender:
         try:
             d = tmdb_tv.details(tmdb_id)
         except Exception as e:
-            print(f"⚠ TMDB série {tmdb_id} : {e}")
+            print(f"⚠ TMDB show {tmdb_id}: {e}")
             return None
         if not d:
             return None
@@ -92,7 +94,7 @@ class SeriesRecommender:
                 with trakt._client() as client:
                     lists.append((trakt.related_for(client, tmdb_id, row["imdb_id"]), W_TRAKT))
             except Exception as e:
-                print(f"⚠ Trakt {tmdb_id} : {e}")
+                print(f"⚠ Trakt {tmdb_id}: {e}")
         with self._lock:
             if tmdb_id in self.tmdb_to_idx:
                 return self.tmdb_to_idx[tmdb_id]
@@ -102,7 +104,7 @@ class SeriesRecommender:
             self._index()
         return self.tmdb_to_idx[tmdb_id]
 
-    # ------------------------------------------------------------------ cœur
+    # ------------------------------------------------------------------ core
     def seed_scores(self, seed: int, allowed: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         sim = self.style.similarity(seed)
         s = np.where(allowed, sim, -np.inf)
@@ -163,7 +165,7 @@ class SeriesRecommender:
         for j in order:
             i, s = int(idx[j]), int(seed_of[j])
             out.append({**self.card(i), "score": float(score[j]),
-                        "because": self.cat.title_fr[s] or self.cat.title[s],
+                        "because": self.cat.title[s],
                         "shared": self.style.shared_tags(i, s),
                         "discovery": not bool(self.known[i])})
         return {"n_candidates": int(len(idx)), "results": out}
@@ -171,11 +173,12 @@ class SeriesRecommender:
     def card(self, i: int) -> dict:
         r = self.cat.iloc[i]
         return {
-            "tmdb_id": int(r.tmdb_id), "title": r.title, "title_fr": r.title_fr if r.title_fr != r.title else "",
+            "tmdb_id": int(r.tmdb_id), "title": r.title,
+            "original_title": r.original_title if r.original_title != r.title else "",
             "year": None if pd.isna(r.year) else int(r.year),
             "year_end": None if pd.isna(r.year_end) else int(r.year_end),
             "status": r.status, "n_seasons": int(r.n_seasons), "genres": list(r.genres),
             "creators": list(r.created_by[:2]), "networks": list(r.networks[:2]),
-            "overview": (r.overview_fr or r.overview or "")[:400],
+            "overview": (r.overview or r.overview_fr or "")[:400],
             "poster": f"https://image.tmdb.org/t/p/w342{r.poster_path}" if r.poster_path else None,
         }
