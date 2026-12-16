@@ -20,7 +20,8 @@ textarea, input[type=text] { width: 100%; background: var(--panel-2); color: var
   border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; font: inherit; resize: vertical; }
 textarea:focus, input[type=text]:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: transparent; }
 
-#slots { display: grid; gap: 8px; }
+.slots { display: grid; gap: 8px; }
+.slots[hidden], .results[hidden] { display: none; }
 .slot { position: relative; }
 .slot.filled { display: flex; align-items: center; gap: 12px; background: var(--panel-2);
   border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px 6px 6px; animation: pop .15s ease-out; }
@@ -69,3 +70,13 @@ footer { max-width: 1080px; margin: 40px auto 24px; padding: 0 20px; color: var(
 footer a { color: var(--muted); }
 .suggestions li.none { color: var(--muted); cursor: default; font-size: 14px; }
 .suggestions li.none:hover { background: none; }
+
+/* Movies / TV shows toggle */
+.modes { display: inline-flex; gap: 4px; margin-top: 14px; padding: 4px; border-radius: 999px;
+  background: var(--panel); border: 1px solid var(--line); }
+.modes[hidden] { display: none; }
+.modes button { border: 0; border-radius: 999px; padding: 7px 18px; font: inherit; font-weight: 600;
+  background: transparent; color: var(--muted); cursor: pointer; }
+.modes button:hover { color: var(--text); }
+.modes button[aria-selected="true"] { background: var(--accent); color: var(--accent-ink); }
+.modes:not([hidden]) + .tagline { margin-top: 12px; }
