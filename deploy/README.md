@@ -1,0 +1,19 @@
+# Putting watch-this online (Oracle Cloud Always Free + DuckDNS)
+
+Free as long as the Oracle account stays a Free Tier account (never click "Upgrade").
+
+1. Oracle Cloud: create an instance, image **Ubuntu 24.04**, shape **VM.Standard.A1.Flex**
+   with **1 OCPU and 6 GB** ("Always Free eligible"), download the SSH key.
+   The size matters: Oracle reclaims Always Free machines whose CPU, network *and* memory
+   all stay under 20 % for 7 days; the site uses ~1.5 GB, more than 20 % of 6 GB.
+2. In the instance's subnet security list, add ingress rules for TCP ports 80 and 443
+   from `0.0.0.0/0`.
+3. DuckDNS: create the sub-domain (e.g. `watchthis`), keep the token.
+4. On the server: `curl -fsSLO https://raw.githubusercontent.com/Rafikirs/watch-this/main/deploy/setup.sh && bash setup.sh watchthis.duckdns.org`
+5. From your computer, send the built data (the ratings file is not needed online):
+   `tar -czf data.tgz --exclude=data/model/ratings.pkl data/model data/series`
+   `scp -i <key> data.tgz ubuntu@<ip>:`
+   then on the server: `bash ~/watch-this/deploy/load-data.sh`
+
+Later: `bash ~/watch-this/deploy/update.sh` puts the latest code online; new data = steps 5 again.
+Logs: `journalctl -u watchthis -f`.

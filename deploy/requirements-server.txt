@@ -1,0 +1,9 @@
+# What the site needs to run (no training libraries: the models are built on your own computer).
+numpy>=1.26
+scipy>=1.11
+pandas>=2.1
+fastembed>=0.4
+httpx>=0.27
+python-dotenv>=1.0
+fastapi>=0.110
+uvicorn>=0.29
