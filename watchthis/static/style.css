@@ -1,6 +1,6 @@
 :root {
-  --bg: #0f1115; --panel: #181b22; --panel-2: #20242d; --line: #2c313c;
-  --text: #e9ebef; --muted: #9aa1ad; --accent: #f5b942; --accent-ink: #1a1405;
+  --bg: #161a33; --panel: #1e2346; --panel-2: #262c55; --line: #333a68;
+  --text: #e9ebef; --muted: #a1a6c8; --accent: #f5b942; --accent-ink: #1a1405;
   --a: #6cb6ff; --b: #b78cff; --c: #5fd39a; --k: #f0a35e; --radius: 12px;
 }
 * { box-sizing: border-box; }
@@ -41,7 +41,7 @@ textarea:focus, input[type=text]:focus { outline: 2px solid var(--accent); outli
 .suggestions li[aria-selected=true], .suggestions li:hover { background: var(--line); }
 .suggestions img, .suggestions .ph { width: 28px; height: 42px; border-radius: 3px; object-fit: cover; flex: none; }
 .suggestions small { color: var(--muted); }
-.ph { background: linear-gradient(135deg, #2c313c, #3a3f4c); display: grid; place-items: center;
+.ph { background: linear-gradient(135deg, var(--line), #424a80); display: grid; place-items: center;
   color: var(--muted); font-weight: 700; }
 
 button#go { justify-self: start; background: var(--accent); color: var(--accent-ink); border: 0;
@@ -53,7 +53,7 @@ button#go:disabled { opacity: .6; cursor: progress; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 20px; }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden;
   display: flex; flex-direction: column; text-decoration: none; color: inherit; transition: transform .12s, border-color .12s; }
-.card:hover { transform: translateY(-2px); border-color: #3d4452; }
+.card:hover { transform: translateY(-2px); border-color: #464e88; }
 .card .poster { aspect-ratio: 2 / 3; width: 100%; object-fit: cover; background: var(--panel-2); }
 .card .ph { aspect-ratio: 2 / 3; font-size: 42px; }
 .card .body { padding: 10px 12px 12px; display: grid; gap: 4px; }
@@ -61,7 +61,7 @@ button#go:disabled { opacity: .6; cursor: progress; }
 .card .meta { color: var(--muted); font-size: 13px; }
 .card .ov { color: var(--muted); font-size: 12.5px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .badges { display: flex; gap: 4px; margin-top: 2px; }
-.badge { font-size: 11px; font-weight: 700; border-radius: 4px; padding: 0 5px; color: #0f1115; }
+.badge { font-size: 11px; font-weight: 700; border-radius: 4px; padding: 0 5px; color: var(--bg); }
 .because { font-size: 12px; color: var(--muted, #9aa3b2); margin-top: 2px; }
 .badge.disc { background: transparent; color: var(--muted, #9aa3b2); border: 1px solid currentColor; font-weight: 600; }
 .empty-msg { color: var(--muted); }
