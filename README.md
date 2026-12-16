@@ -2,7 +2,8 @@
 
 A small **local** movie recommendation site. Enter movies you liked (a new box
 appears after each one), and the site suggests movies **in the same style** that
-people who liked your movies also liked. A TV show mode works the same way (see
+people who liked your movies also liked. A **Movies / TV shows** toggle at the top
+of the page switches to TV shows, which work the same way (see
 [watchthis/series/README.md](watchthis/series/README.md)).
 
 No LLM, no paid service: everything runs on your machine.
@@ -17,7 +18,7 @@ pip install -r requirements.txt
 cp .env.example .env           # then paste your key into .env (this file is never committed)
 
 python -m watchthis.build all  # downloads MovieLens and the Tag Genome, enriches, computes everything
-python -m watchthis.app        # → http://127.0.0.1:8000
+python -m watchthis.app        # → http://127.0.0.1:8000 (movies and TV shows)
 ```
 
 Useful options:

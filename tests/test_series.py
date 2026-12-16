@@ -42,9 +42,10 @@ def built(tmp_path_factory):
     os.environ["WATCHTHIS_DATA"] = str(d)
     import watchthis.config as config
     importlib.reload(config)
-    for mod in ["watchthis.recommender", "watchthis.embed", "watchthis.evaluate", "watchthis.build", "watchthis.app",
+    for mod in ["watchthis.recommender", "watchthis.embed", "watchthis.evaluate", "watchthis.build",
                 "watchthis.series.paths", "watchthis.series.tmdb_tv", "watchthis.series.trakt",
-                "watchthis.series.recommender", "watchthis.series.build", "watchthis.series.app"]:
+                "watchthis.series.recommender", "watchthis.series.build", "watchthis.series.app",
+                "watchthis.app"]:  # last: it plugs in the reloaded TV show router
         importlib.reload(importlib.import_module(mod))
     from watchthis.build import main as film_build
 
@@ -113,15 +114,20 @@ def test_style_read_by_the_movie_class(built):
 def test_api_shows_and_movies(built, monkeypatch):
     from fastapi.testclient import TestClient
 
+    from watchthis.app import app
     from watchthis.series import app as series_app
     from watchthis.series import tmdb_tv
 
     series_app.engine.cache_clear()
     monkeypatch.setenv("TMDB_API_KEY", "test")
     monkeypatch.setattr(tmdb_tv, "search", lambda q, limit=8: [])
-    client = TestClient(series_app.app)
-    assert client.get("/series").status_code == 200
-    assert client.get("/").status_code == 200                     # the movie site is still there
+    client = TestClient(app)                                       # one site for movies and TV shows
+    page = client.get("/")
+    assert page.status_code == 200 and 'data-mode="series"' in page.text
+    old = client.get("/series", follow_redirects=False)            # old address -> same page, TV show mode
+    assert old.status_code in (302, 307) and old.headers["location"] == "/#series"
+    assert client.get("/api/series/status").json()["series"] > 0
+    assert client.get("/api/search", params={"q": "western no. 7"}).json()  # movies on the same server
     hits = client.get("/api/series/search", params={"q": "show western 3"}).json()
     assert hits and hits[0]["title"] == "Show western 3"
     r = client.post("/api/series/recommend", json={"tmdb_ids": [hits[0]["tmdb_id"]]})

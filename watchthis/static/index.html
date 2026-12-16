@@ -10,13 +10,18 @@
   <main>
     <header>
       <h1>watch<span>-</span>this</h1>
-      <p class="tagline">Enter movies you liked and get movies in the same style.</p>
+      <div class="modes" role="tablist" aria-label="What to watch" hidden>
+        <button type="button" role="tab" data-mode="movies" aria-selected="true">Movies</button>
+        <button type="button" role="tab" data-mode="series" aria-selected="false">TV shows</button>
+      </div>
+      <p class="tagline" id="tagline">Enter movies you liked and get movies in the same style.</p>
     </header>
 
     <form id="form" autocomplete="off">
       <div class="block">
-        <span class="label">Movies you liked</span>
-        <div id="slots"></div>
+        <span class="label" id="label">Movies you liked</span>
+        <div class="slots" data-mode="movies"></div>
+        <div class="slots" data-mode="series" hidden></div>
       </div>
 
       <button type="submit" id="go">Find movies</button>
@@ -24,7 +29,8 @@
     </form>
 
     <section id="out" hidden>
-      <div id="results" class="grid"></div>
+      <div class="grid results" data-mode="movies"></div>
+      <div class="grid results" data-mode="series" hidden></div>
     </section>
   </main>
 
@@ -36,7 +42,7 @@
 
   <template id="slot-empty">
     <div class="slot empty">
-      <input type="text" placeholder="Movie title…" aria-label="Liked movie">
+      <input type="text" placeholder="Movie title…" aria-label="Liked title">
       <ul class="suggestions" role="listbox" hidden></ul>
     </div>
   </template>

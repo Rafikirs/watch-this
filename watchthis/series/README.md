@@ -3,8 +3,12 @@
 Same principle as for movies, for TV shows: enter shows you liked, and the site
 suggests shows (and only shows).
 
-The whole TV show mode lives in this folder (plus `tests/test_series.py`). The movie
-code is not modified: to roll back, delete both.
+TV shows are on the same page as movies: a **Movies / TV shows** toggle at the top
+switches between them, and each side keeps its own entries and results.
+
+The TV show engine lives in this folder (plus `tests/test_series.py`). The movie site
+only plugs in its API when the folder exists: to roll back, delete both, and the
+toggle disappears.
 
 ## Getting started
 
@@ -21,7 +25,7 @@ TRAKT_CLIENT_ID=...
 
 ```
 python -m watchthis.series.build all   # ~40 min the first time (Trakt is slow), everything is cached
-python -m watchthis.series.app         # movies: http://127.0.0.1:8000   TV shows: http://127.0.0.1:8000/series
+python -m watchthis.app                # http://127.0.0.1:8000, then the TV shows toggle
 ```
 
 `--n 3000` for a smaller catalog (default: the 5,000 most voted shows on TMDB,
@@ -54,6 +58,5 @@ style.py        style vectors learnt on the movie Tag Genome
 links.py        graph of related shows
 recommender.py  style filter, ranking
 build.py        build (data/series, caches data/tmdb_tv, data/tmdb_reviews, data/trakt)
-app.py          movie + TV show site (/series page, /api/series/… API)
-static/         TV show page
+app.py          TV show API (/api/series/…), plugged into watchthis/app.py
 ```

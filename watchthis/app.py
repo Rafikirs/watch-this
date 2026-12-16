@@ -92,11 +92,22 @@ def recommend(req: RecoRequest):
     return rec.recommend(req.movie_ids, req.n, tmdb_ids=req.tmdb_ids)
 
 
+# TV show mode (optional: the toggle stays hidden if the watchthis/series folder is deleted)
+try:
+    from .series.app import router as series_router
+except ModuleNotFoundError as e:
+    if e.name != "watchthis.series":
+        raise
+    series_router = None
+if series_router is not None:
+    app.include_router(series_router)
+
+
 def main() -> None:
     import uvicorn
 
     port = int(os.environ.get("PORT", 8000))
-    print(f"→ http://127.0.0.1:{port}")
+    print(f"→ http://127.0.0.1:{port}  (movies and TV shows)")
     uvicorn.run(app, host="127.0.0.1", port=port)
 
 

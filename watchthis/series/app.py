@@ -1,25 +1,21 @@
-"""Site with movies AND TV shows: `python -m watchthis.series.app` then http://127.0.0.1:8000/series
+"""TV show API (/api/series/...), plugged into the movie site by watchthis/app.py.
 
-Adds a /series page and its API to the movie site (watchthis/app.py, unchanged).
+The single page (watchthis/static) shows a Movies / TV shows toggle when this API answers.
+Deleting watchthis/series removes the TV show mode: the toggle then stays hidden.
 """
 from __future__ import annotations
 
-import os
 from functools import lru_cache
-from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import FileResponse
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
-from ..app import app
 from ..data.tmdb import api_key
 from ..search import TitleIndex
 from . import paths
 from .recommender import SeriesRecommender
 
-STATIC = Path(__file__).parent / "static"
 router = APIRouter()
 
 
@@ -36,9 +32,10 @@ class SeriesRequest(BaseModel):
     n: int = Field(24, ge=1, le=60)
 
 
-@router.get("/series")
+@router.get("/series", include_in_schema=False)
 def page():
-    return FileResponse(STATIC / "series.html")
+    """Old address of the TV show page: same page as the movies, in TV show mode."""
+    return RedirectResponse("/#series")
 
 
 @router.get("/api/series/status")
@@ -82,17 +79,7 @@ def recommend(req: SeriesRequest):
     return rec.recommend(req.tmdb_ids, req.n)
 
 
-app.include_router(router)
-app.mount("/series-static", StaticFiles(directory=STATIC), name="series-static")
+if __name__ == "__main__":  # old launch command, kept as an alias of `python -m watchthis.app`
+    from ..app import main
 
-
-def main() -> None:
-    import uvicorn
-
-    port = int(os.environ.get("PORT", 8000))
-    print(f"→ movies: http://127.0.0.1:{port}   TV shows: http://127.0.0.1:{port}/series")
-    uvicorn.run(app, host="127.0.0.1", port=port)
-
-
-if __name__ == "__main__":
     main()
