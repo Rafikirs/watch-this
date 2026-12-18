@@ -31,7 +31,7 @@ def engine() -> tuple[Recommender, TitleIndex]:
 class RecoRequest(BaseModel):
     movie_ids: list[int] = Field(default_factory=list, max_length=30)
     tmdb_ids: list[int] = Field(default_factory=list, max_length=30)  # movies outside the catalog
-    n: int = Field(24, ge=1, le=60)
+    n: int = Field(100, ge=1, le=100)
 
 
 @app.get("/")

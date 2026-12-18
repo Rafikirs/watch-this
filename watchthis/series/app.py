@@ -29,7 +29,7 @@ def engine() -> tuple[SeriesRecommender, TitleIndex]:
 
 class SeriesRequest(BaseModel):
     tmdb_ids: list[int] = Field(default_factory=list, max_length=30)
-    n: int = Field(24, ge=1, le=60)
+    n: int = Field(100, ge=1, le=100)
 
 
 @router.get("/series", include_in_schema=False)
