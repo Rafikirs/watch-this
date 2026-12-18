@@ -147,7 +147,7 @@ $("#form").addEventListener("submit", async (e) => {
   try {
     const r = await fetch(m.recommend, {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ n: 24, ...m.body([...m.chosen.values()]) }),
+      body: JSON.stringify({ n: 100, ...m.body([...m.chosen.values()]) }),
     });
     const data = await r.json();
     if (!r.ok) throw new Error(data.detail || "Error");
