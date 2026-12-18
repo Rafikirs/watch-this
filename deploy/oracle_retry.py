@@ -10,6 +10,8 @@ It only ever creates Always Free resources (1 OCPU, 6 GB ARM machine; network if
 Needs an API key in ~/.oci/config (Oracle console > your profile > API keys > Add API key).
 Also opens ports 80 and 443 in the network, and creates ~/watchthis.key (SSH key) if missing.
 Stop it at any time with Ctrl+C; running it again never creates a second machine.
+On Windows the computer does not go to sleep while the script runs (the screen may turn off);
+normal sleep settings come back as soon as it stops.
 """
 from __future__ import annotations
 
@@ -30,11 +32,22 @@ SHAPE = "VM.Standard.A1.Flex"
 OCPUS, MEMORY_GB = 1, 6          # >20 % of memory used by the site: Oracle never sees it as idle
 KEY = Path.home() / "watchthis.key"
 PUB = Path(str(KEY) + ".pub")
-WAIT_S = 60
+WAIT_S = 75
 
 
 def log(msg: str) -> None:
     print(f"[{datetime.now():%H:%M:%S}] {msg}", flush=True)
+
+
+def keep_awake() -> None:
+    """Windows: no sleep while this process runs (released automatically when it exits)."""
+    if sys.platform != "win32":
+        return
+    import ctypes
+
+    ES_CONTINUOUS, ES_SYSTEM_REQUIRED = 0x80000000, 0x00000001
+    if ctypes.windll.kernel32.SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED):
+        log("The computer will stay awake while the script runs (the screen may still turn off)")
 
 
 def ssh_public_key() -> str:
@@ -151,6 +164,7 @@ def main() -> None:
     image = ubuntu_image(compute, comp)
     pub = ssh_public_key()
 
+    keep_awake()
     attempt = 0
     while True:
         for ad in ads:
@@ -170,8 +184,8 @@ def main() -> None:
                 if "capacity" in text:
                     log(f"Attempt {attempt}: no room in {ad} yet")
                 elif e.status == 429:
-                    log(f"Attempt {attempt}: Oracle asks to slow down")
-                    time.sleep(WAIT_S * 2)
+                    log(f"Attempt {attempt}: Oracle asks to slow down, waiting a bit longer")
+                    time.sleep(WAIT_S * 3)
                 elif "limitexceeded" in text or "quota" in text:
                     sys.exit(f"Free limit reached: {e.message}\nDelete unused machines in the console first.")
                 else:
