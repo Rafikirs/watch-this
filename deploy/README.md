@@ -2,6 +2,10 @@
 
 Free as long as the Oracle account stays a Free Tier account (never click "Upgrade").
 
+If the console answers "Out of capacity", `python deploy/oracle_retry.py` (after `pip install oci`
+and an API key in `~/.oci/config`) retries every minute until it gets the machine; it also creates the
+network if needed, opens ports 80/443 and makes `~/watchthis.key`. Steps 1 and 2 are then done.
+
 1. Oracle Cloud: create an instance, image **Ubuntu 24.04**, shape **VM.Standard.A1.Flex**
    with **1 OCPU and 6 GB** ("Always Free eligible"), download the SSH key.
    The size matters: Oracle reclaims Always Free machines whose CPU, network *and* memory
