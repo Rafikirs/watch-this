@@ -15,6 +15,7 @@ normal sleep settings come back as soon as it stops.
 """
 from __future__ import annotations
 
+import os
 import random
 import sys
 import time
@@ -33,6 +34,7 @@ OCPUS, MEMORY_GB = 1, 6          # >20 % of memory used by the site: Oracle neve
 KEY = Path.home() / "watchthis.key"
 PUB = Path(str(KEY) + ".pub")
 WAIT_S = 75
+RUN_MINUTES = float(os.environ.get("RUN_MINUTES") or 0)   # 0 = until it works (GitHub Actions sets it)
 
 
 def log(msg: str) -> None:
@@ -52,6 +54,8 @@ def keep_awake() -> None:
 
 def ssh_public_key() -> str:
     """Public key for the machine; makes ~/watchthis.key if there is no key yet."""
+    if os.environ.get("WATCHTHIS_SSH_PUB"):      # GitHub Actions: the key made on your PC
+        return os.environ["WATCHTHIS_SSH_PUB"].strip()
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric import rsa
 
@@ -139,6 +143,11 @@ def done(compute, net, comp: str, inst) -> None:
     print(f"    SSH key:   {KEY}")
     if ip:
         print(f"    Connect:   ssh -i {KEY} ubuntu@{ip}")
+    if os.environ.get("GITHUB_OUTPUT"):
+        with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+            f.write("ready=true\n")
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+            f.write(f"## The watchthis server is ready\n\nPublic IP: `{ip}`\n")
 
 
 def main() -> None:
@@ -166,7 +175,11 @@ def main() -> None:
 
     keep_awake()
     attempt = 0
+    stop_at = time.time() + RUN_MINUTES * 60 if RUN_MINUTES else None
     while True:
+        if stop_at and time.time() > stop_at:
+            log(f"Still no room after {attempt} attempts; the next run will try again")
+            return
         for ad in ads:
             attempt += 1
             details = m.LaunchInstanceDetails(

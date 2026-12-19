@@ -5,6 +5,10 @@ Free as long as the Oracle account stays a Free Tier account (never click "Upgra
 If the console answers "Out of capacity", `python deploy/oracle_retry.py` (after `pip install oci`
 and an API key in `~/.oci/config`) retries every minute until it gets the machine; it also creates the
 network if needed, opens ports 80/443 and makes `~/watchthis.key`. Steps 1 and 2 are then done.
+To keep the PC off, the GitHub workflow `.github/workflows/oracle-retry.yml` runs the same script
+every hour once the secrets `OCI_CONFIG`, `OCI_KEY` and `SSH_PUB` exist (run the script once on the PC
+first so the network and `~/watchthis.key.pub` exist); the run that gets the machine shows its IP in
+its summary and turns the workflow off.
 
 1. Oracle Cloud: create an instance, image **Ubuntu 24.04**, shape **VM.Standard.A1.Flex**
    with **1 OCPU and 6 GB** ("Always Free eligible"), download the SSH key.
