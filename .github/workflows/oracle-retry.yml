@@ -1,0 +1,51 @@
+# Asks Oracle for the free server every hour, so the PC can stay off.
+# Needs three repository secrets (Settings > Secrets and variables > Actions):
+#   OCI_CONFIG  the content of C:\Users\<you>\.oci\config
+#   OCI_KEY     the content of C:\Users\<you>\.oci\oci_api_key.pem
+#   SSH_PUB     the content of C:\Users\<you>\watchthis.key.pub
+# Turns itself off once the server exists. See deploy/README.md.
+name: Oracle server retry
+
+on:
+  schedule:
+    - cron: "5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: oracle-retry
+  cancel-in-progress: false
+
+jobs:
+  retry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --quiet oci
+      - name: Oracle API key
+        env:
+          OCI_CONFIG: ${{ secrets.OCI_CONFIG }}
+          OCI_KEY: ${{ secrets.OCI_KEY }}
+        run: |
+          mkdir -p ~/.oci
+          printf '%s\n' "$OCI_CONFIG" | tr -d '\r' | sed 's|^key_file *=.*|key_file=~/.oci/oci_api_key.pem|' > ~/.oci/config
+          printf '%s\n' "$OCI_KEY" | tr -d '\r' > ~/.oci/oci_api_key.pem
+          chmod 600 ~/.oci/config ~/.oci/oci_api_key.pem
+      - name: Ask Oracle for the server
+        id: retry
+        env:
+          WATCHTHIS_SSH_PUB: ${{ secrets.SSH_PUB }}
+          RUN_MINUTES: "50"
+        run: python deploy/oracle_retry.py
+      - name: Server ready, stop the hourly runs
+        if: steps.retry.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow disable oracle-retry.yml --repo "$GITHUB_REPOSITORY"
