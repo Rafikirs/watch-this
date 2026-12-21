@@ -1,4 +1,4 @@
-# Asks Oracle for the free server every hour, so the PC can stay off.
+# Asks Oracle for the free server almost non-stop (5h40 runs, restarted hourly), so the PC can stay off.
 # Needs three repository secrets (Settings > Secrets and variables > Actions):
 #   OCI_CONFIG  the content of C:\Users\<you>\.oci\config
 #   OCI_KEY     the content of C:\Users\<you>\.oci\oci_api_key.pem
@@ -22,7 +22,7 @@ concurrency:
 jobs:
   retry:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -60,7 +60,7 @@ jobs:
         id: retry
         env:
           WATCHTHIS_SSH_PUB: ${{ secrets.SSH_PUB }}
-          RUN_MINUTES: "50"
+          RUN_MINUTES: "340"
         run: python deploy/oracle_retry.py
       - name: Server ready, stop the hourly runs
         if: steps.retry.outputs.ready == 'true'
