@@ -37,16 +37,23 @@ jobs:
           mkdir -p ~/.oci
           python - <<'PY'
           import os, pathlib, re
-          def clean(text):  # copies from Windows: BOM, CRLF, stray spaces at line starts
-              text = text.replace("\ufeff", "").replace("\r", "")
-              return "\n".join(line.strip() for line in text.split("\n") if line.strip()) + "\n"
+          # Copies from Windows may carry a BOM, CRLF, or lose their line breaks: read the values themselves.
+          raw = os.environ["OCI_CONFIG"].replace("\ufeff", "")
+          vals = dict(re.findall(r"\b(user|fingerprint|tenancy|region)\s*=\s*([^\s\[]+)", raw))
+          print(f"OCI_CONFIG: {len(raw)} characters, {raw.count(chr(10)) + 1} lines, found: {sorted(vals)}")
+          missing = {"user", "fingerprint", "tenancy", "region"} - set(vals)
+          if missing:
+              raise SystemExit(f"OCI_CONFIG secret is missing {sorted(missing)}: paste the whole config file")
           oci = pathlib.Path.home() / ".oci"
-          cfg = re.sub(r"(?m)^key_file\s*=.*$", "key_file=~/.oci/oci_api_key.pem", clean(os.environ["OCI_CONFIG"]))
-          if "[DEFAULT]" not in cfg:
-              cfg = "[DEFAULT]\n" + cfg
+          cfg = "[DEFAULT]\n" + "".join(f"{k}={v}\n" for k, v in vals.items()) + "key_file=~/.oci/oci_api_key.pem\n"
           (oci / "config").write_text(cfg)
-          (oci / "oci_api_key.pem").write_text(clean(os.environ["OCI_KEY"]))
-          print("config keys:", [l.split("=")[0] for l in cfg.splitlines()])
+          key = os.environ["OCI_KEY"].replace("\ufeff", "").replace("\r", "").strip()
+          m = re.search(r"(-----BEGIN [A-Z ]+-----)(.*?)(-----END [A-Z ]+-----)", key, re.S)
+          if not m:
+              raise SystemExit("OCI_KEY secret is not a private key: paste the whole .pem file")
+          body = "".join(m.group(2).split())
+          lines = [body[i:i + 64] for i in range(0, len(body), 64)]
+          (oci / "oci_api_key.pem").write_text("\n".join([m.group(1), *lines, m.group(3)]) + "\n")
           PY
           chmod 600 ~/.oci/config ~/.oci/oci_api_key.pem
       - name: Ask Oracle for the server
