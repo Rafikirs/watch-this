@@ -35,8 +35,19 @@ jobs:
           OCI_KEY: ${{ secrets.OCI_KEY }}
         run: |
           mkdir -p ~/.oci
-          printf '%s\n' "$OCI_CONFIG" | tr -d '\r' | sed 's|^key_file *=.*|key_file=~/.oci/oci_api_key.pem|' > ~/.oci/config
-          printf '%s\n' "$OCI_KEY" | tr -d '\r' > ~/.oci/oci_api_key.pem
+          python - <<'PY'
+          import os, pathlib, re
+          def clean(text):  # copies from Windows: BOM, CRLF, stray spaces at line starts
+              text = text.replace("\ufeff", "").replace("\r", "")
+              return "\n".join(line.strip() for line in text.split("\n") if line.strip()) + "\n"
+          oci = pathlib.Path.home() / ".oci"
+          cfg = re.sub(r"(?m)^key_file\s*=.*$", "key_file=~/.oci/oci_api_key.pem", clean(os.environ["OCI_CONFIG"]))
+          if "[DEFAULT]" not in cfg:
+              cfg = "[DEFAULT]\n" + cfg
+          (oci / "config").write_text(cfg)
+          (oci / "oci_api_key.pem").write_text(clean(os.environ["OCI_KEY"]))
+          print("config keys:", [l.split("=")[0] for l in cfg.splitlines()])
+          PY
           chmod 600 ~/.oci/config ~/.oci/oci_api_key.pem
       - name: Ask Oracle for the server
         id: retry
